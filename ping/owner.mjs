@@ -1,0 +1,115 @@
+// Owner-only powers: reminders, scheduled messages, and self-editing. Pure helpers live here;
+// ping.mjs wires them to WhatsApp. Nothing here is ever offered to non-owners.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+export const OWNER_TOOL_SPECS = [
+  { type: 'function', function: {
+      name: 'schedule_reminder', description: "Remind the owner later by WhatsApp message in their own chat.",
+      parameters: { type: 'object', properties: {
+        when: { type: 'string', description: 'Exact local date-time, ISO 8601 with offset, e.g. 2026-12-02T07:00:00+05:30' },
+        text: { type: 'string', description: 'What to remind them about' } }, required: ['when', 'text'] } } },
+  { type: 'function', function: {
+      name: 'schedule_message', description: 'Send a WhatsApp message from the owner at a later time. The owner must confirm it first.',
+      parameters: { type: 'object', properties: {
+        when: { type: 'string', description: 'Exact local date-time, ISO 8601 with offset' },
+        to: { type: 'string', description: '"this_chat" for the chat the owner is typing in, or a phone number with country code' },
+        text: { type: 'string', description: 'The exact message to send' } }, required: ['when', 'to', 'text'] } } },
+  { type: 'function', function: {
+      name: 'list_scheduled', description: 'List upcoming reminders and scheduled messages.', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: {
+      name: 'cancel_scheduled', description: 'Cancel a reminder or scheduled message by its number.',
+      parameters: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] } } },
+];
+
+export const OWNER_NOTE = () => `\n\nOwner mode. Current local time: ${new Date().toString()}. ` +
+  `For reminders, alarms or "message X at <time>", call schedule_reminder or schedule_message with an exact ISO time. ` +
+  `You cannot ring the phone or make calls; a reminder message is the alarm. Keep confirmations to one line.`;
+
+const fmt = (ms) => new Date(ms).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** Validate a time string; returns ms or throws a short reason. */
+export function parseWhen(when, now = Date.now()) {
+  const t = Date.parse(when);
+  if (Number.isNaN(t)) throw new Error('could not read that time');
+  if (t < now - 60_000) throw new Error('that time is in the past');
+  if (t > now + 366 * 86_400_000) throw new Error('that is more than a year away');
+  return t;
+}
+
+export function addJob(state, job) {
+  state.jobs ||= [];
+  const id = state.nextId++;
+  state.jobs.push({ id, ...job });
+  return id;
+}
+
+export function describeJobs(state) {
+  const js = (state.jobs || []).filter(j => j.status !== 'done').sort((a, b) => a.at - b.at);
+  if (!js.length) return 'Nothing scheduled.';
+  return js.map(j => `#${j.id} ${fmt(j.at)} · ${j.type === 'reminder' ? 'remind you' : 'to ' + j.toLabel}: ${j.text}${j.status === 'awaiting' ? ' (waiting for your y)' : ''}`).join('\n');
+}
+
+/** Jobs to fire now; marks them done. Messages more than 30 min late are skipped, not sent. */
+export function takeDue(state, now = Date.now()) {
+  const fire = [], skipped = [];
+  for (const j of state.jobs || []) {
+    if (j.status !== 'active' || j.at > now) continue;
+    j.status = 'done';
+    if (j.type === 'message' && now - j.at > 30 * 60_000) skipped.push(j); else fire.push(j);
+  }
+  state.jobs = (state.jobs || []).filter(j => j.status !== 'done' || now - j.at < 86_400_000);
+  return { fire, skipped };
+}
+
+export { fmt };
+
+// ---------------- self-editing ----------------
+export const EDITABLE = ['ping.mjs', 'rules.mjs', 'tools.mjs', 'owner.mjs', 'personality.md', 'test.mjs'];
+
+export function devMessages(dir, instruction) {
+  const files = EDITABLE.map(f => `=== FILE: ${f} ===\n${fs.readFileSync(path.join(dir, f), 'utf8')}`).join('\n\n');
+  return [
+    { role: 'system', content:
+      'You edit the source of a WhatsApp assistant (Node.js ESM, Baileys). Make the smallest change that does what the owner asks. ' +
+      'Never weaken the privacy rule (only messages starting with /darsh are read), the owner-only checks, or the approval flow. ' +
+      'Never add code that sends data to new hosts. Keep tests passing; add a test if it fits. Never use the em dash character. ' +
+      'Reply with ONLY a JSON object: {"summary": "one or two plain sentences", "files": [{"path": "<one of the given files>", "content": "<full new file content>"}]}. ' +
+      'Include only files you changed.' },
+    { role: 'user', content: `Change requested: ${instruction}\n\nCurrent files:\n\n${files}` },
+  ];
+}
+
+export function parseDevReply(text) {
+  const m = String(text).match(/\{[\s\S]*\}$/m) || String(text).match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('the model did not return a change');
+  const j = JSON.parse(m[0]);
+  if (!Array.isArray(j.files) || !j.files.length) throw new Error('no files changed');
+  for (const f of j.files) if (!EDITABLE.includes(f.path) || typeof f.content !== 'string') throw new Error(`refused to edit ${f.path}`);
+  return { summary: String(j.summary || 'Code change'), files: j.files };
+}
+
+const git = (dir, ...a) => execFileSync('git', ['-c', 'user.name=Ping', '-c', 'user.email=ping@localhost', ...a], { cwd: dir, encoding: 'utf8' });
+
+/** Write files, run checks + tests. On failure restore everything. Returns { ok, detail }. */
+export function applyDev(dir, change, node = process.execPath) {
+  for (const f of change.files) fs.writeFileSync(path.join(dir, f.path), f.content);
+  try {
+    for (const f of EDITABLE.filter(f => f.endsWith('.mjs'))) execFileSync(node, ['--check', f], { cwd: dir, stdio: 'pipe' });
+    execFileSync(node, ['--test', 'test.mjs'], { cwd: dir, stdio: 'pipe', timeout: 120_000 });
+  } catch (e) {
+    git(dir, 'checkout', '--', '.');
+    const out = String(e.stdout || e.stderr || e.message).split('\n').filter(l => /fail|Error|error/.test(l)).slice(0, 3).join(' | ');
+    return { ok: false, detail: out || 'checks failed' };
+  }
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', `dev: ${change.summary}`.slice(0, 120));
+  return { ok: true, detail: git(dir, 'log', '--oneline', '-1').trim() };
+}
+
+export function diffStat(dir, change) {
+  return change.files.map(f => {
+    const old = fs.existsSync(path.join(dir, f.path)) ? fs.readFileSync(path.join(dir, f.path), 'utf8').split('\n').length : 0;
+    return `${f.path} (${old} → ${f.content.split('\n').length} lines)`;
+  }).join(', ');
+}

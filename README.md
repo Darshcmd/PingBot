@@ -131,6 +131,9 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 | `/darsh make a pdf with ...` | sends a PDF |
 | `/darsh make an image of ...` | sends a generated image |
 | a PDF or photo with caption `/darsh summarise this` | reads it and answers |
+| `/darsh remind me at 7am to call mom` | messages you at 7:00 (your alarm, on WhatsApp) |
+| `/darsh send "happy birthday" to +91... at 12am` | drafts it, waits for your `y`, then sends on time |
+| `/darsh dev <change>` | edits its own code, asks you, runs tests, rolls back on failure |
 
 <details>
 <summary><b>Access rules</b></summary>
@@ -140,6 +143,8 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 - Your own `/darsh` works anywhere, no approval needed.
 - Owner commands: `/darsh help`, `allow <number>`, `revoke <number>`, `list`, `pause`, `resume`.
 - Rate limited per person. Files are only downloaded when the caption starts with `/darsh`.
+- Reminders, scheduled messages and `/darsh dev` are **owner only**. Scheduled messages never send without your `y`; ones missed while offline are skipped, not sent late.
+- Self-edits can only touch Ping's own source files. Every change is checked, tested and committed to a local git history, and rolled back automatically if anything fails.
 </details>
 
 <details>
@@ -249,7 +254,7 @@ toolchains, a 32-bit tablet, and busy free models.
 assets/       banner
 docs/         mac-setup · tablet-setup · lessons
 memory/       shared-memory rules for agents
-ping/         WhatsApp assistant (bot, rules, tools, tests, personality)
+ping/         WhatsApp assistant (bot, rules, tools, scheduling + self-edit, tests, personality)
 scripts/      aigw, provider ordering, start scripts, tablet setup
 ```
 

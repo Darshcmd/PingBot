@@ -41,6 +41,7 @@ export function decide(m, state) {
       case 'allow':  return { kind: 'allow', number: digits(args.join('')) };
       case 'revoke': return { kind: 'revoke', number: digits(args.join('')) };
       case 'list':   return { kind: 'list' };
+      case 'dev':    return { kind: 'dev', instruction: args.join(' ') };
       case 'pause':  return { kind: 'pause' };
       case 'resume': return { kind: 'resume' };
       case 'help': case '': return { kind: 'help' };
@@ -63,5 +64,7 @@ export const HELP = `Commands (owner only)
 /darsh revoke <number>: remove them
 /darsh list: who can use it
 /darsh pause | resume: off/on for others
+/darsh dev <change>: edit my own code (asks you first, tests, then restarts)
+Ask naturally for reminders or scheduled messages, e.g. /darsh remind me at 7am to call mom
 In this chat: y<id> approves a request, n<id> ignores it.
 Only messages starting with /darsh are ever read.`;

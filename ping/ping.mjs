@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { decide, digits, HELP } from './rules.mjs';
+import { OWNER_TOOL_SPECS, OWNER_NOTE, parseWhen, addJob, describeJobs, takeDue, fmt, devMessages, parseDevReply, applyDev, diffStat } from './owner.mjs';
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const STATE_FILE = path.join(DIR, 'state.json');
@@ -23,7 +24,7 @@ const personality = () => { try { return fs.readFileSync(path.join(DIR, 'persona
 const log = (...a) => console.log(new Date().toISOString(), ...a);   // never logs message text
 
 // ---- state (allowed people, pending requests): no message history is persisted ----
-let state = { allowed: {}, pending: {}, nextId: 1, paused: false };
+let state = { allowed: {}, pending: {}, nextId: 1, paused: false, jobs: [] };
 try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }; } catch {}
 const save = () => { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1)); fs.chmodSync(STATE_FILE, 0o600); };
 
@@ -31,24 +32,28 @@ const history = new Map();                  // number -> [{role, content}] (RAM 
 const rate = new Map();                     // number -> [timestamps]
 const sentIds = new Set();                  // our own outgoing messages, to avoid loops
 const pendingMsgs = new Map();              // request id -> original /darsh message (RAM only, for its attachment)
+const pendingDev = new Map();               // request id -> proposed code change (RAM only)
+let live = null;                            // { send, toSelf } for the current connection
 
 const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a tool runs, reply with at most one short line, or nothing.`;
 
 // attachment = { kind: 'text', name, text } | { kind: 'image', dataUrl } (only from /darsh messages)
-async function ask(number, question, attachment) {
+async function ask(number, question, attachment, ctx = {}) {
   const h = history.get(number) || [];
   let userContent = question || 'See the attachment.';
   if (attachment?.kind === 'text') userContent = `${userContent}\n\n[Attached file: ${attachment.name}]\n${attachment.text}`;
   const userMsg = attachment?.kind === 'image'
     ? { role: 'user', content: [{ type: 'text', text: userContent }, { type: 'image_url', image_url: { url: attachment.dataUrl } }] }
     : { role: 'user', content: userContent };
-  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE }, ...h, userMsg];
+  const owner = number === 'owner';
+  const tools = owner ? [...TOOL_SPECS, ...OWNER_TOOL_SPECS] : TOOL_SPECS;
+  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + (owner ? OWNER_NOTE() : '') }, ...h, userMsg];
   const files = [];
   for (let round = 0; round < 4; round++) {
     const r = await fetch(GATEWAY, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GATEWAY_KEY}` },
-      body: JSON.stringify({ model: MODEL, messages, tools: TOOL_SPECS, max_tokens: 1500 }),
+      body: JSON.stringify({ model: MODEL, messages, tools, max_tokens: 1500 }),
       signal: AbortSignal.timeout(240_000),
     });
     const j = await r.json().catch(() => ({}));
@@ -59,7 +64,10 @@ async function ask(number, question, attachment) {
       for (const tc of msg.tool_calls) {
         let note;
         try {
-          const out = await runTool(tc.function.name, JSON.parse(tc.function.arguments || '{}'));
+          const args = JSON.parse(tc.function.arguments || '{}');
+          const out = OWNER_TOOL_SPECS.some(t => t.function.name === tc.function.name)
+            ? (owner ? await ownerTool(tc.function.name, args, ctx) : { note: 'Not allowed.' })
+            : await runTool(tc.function.name, args);
           if (out.file) files.push(out.file);
           note = out.note;
         } catch (e) { note = `Failed: ${e.message}`; }
@@ -74,6 +82,61 @@ async function ask(number, question, attachment) {
     return { text: answer, files };
   }
   return { text: files.length ? '' : 'That took too many steps. Try asking more simply.', files };
+}
+
+
+// ---- owner tools (reminders / scheduled messages) ----
+async function ownerTool(name, args, ctx) {
+  if (name === 'list_scheduled') return { note: describeJobs(state) };
+  if (name === 'cancel_scheduled') {
+    const before = (state.jobs || []).length;
+    state.jobs = (state.jobs || []).filter(j => j.id !== Number(args.id)); save();
+    return { note: state.jobs.length < before ? `Cancelled #${args.id}.` : `No scheduled item #${args.id}.` };
+  }
+  const at = parseWhen(args.when);
+  if (name === 'schedule_reminder') {
+    const id = addJob(state, { type: 'reminder', at, to: 'self', toLabel: 'you', text: String(args.text), status: 'active' }); save();
+    return { note: `Reminder #${id} set for ${fmt(at)}.` };
+  }
+  if (name === 'schedule_message') {
+    const to = String(args.to || '').toLowerCase() === 'this_chat' ? ctx.chatId : (digits(args.to) ? digits(args.to) + '@s.whatsapp.net' : null);
+    if (!to) return { note: 'Need a phone number with country code, or say "this chat".' };
+    const toLabel = to === ctx.chatId ? 'this chat' : '+' + digits(to);
+    const id = addJob(state, { type: 'message', at, to, toLabel, text: String(args.text), status: 'awaiting' });
+    state.pending[id] = { type: 'send', jobId: id }; save();
+    await live?.toSelf(`*Scheduled message #${id}*\nTo ${toLabel} at ${fmt(at)}:\n“${args.text}”\n\nReply *y${id}* to confirm or *n${id}* to cancel.`);
+    return { note: `Drafted #${id}. Waiting for the owner's y${id} in their own chat.` };
+  }
+  return { note: 'Unknown tool.' };
+}
+
+// One scheduler for the whole process (survives reconnects); jobs persist in state.json.
+setInterval(async () => {
+  if (!live) return;
+  const { fire, skipped } = takeDue(state);
+  if (!fire.length && !skipped.length) return;
+  save();
+  for (const j of fire) {
+    try {
+      if (j.type === 'reminder') await live.toSelf(`Reminder: ${j.text}`);
+      else await live.send(j.to, j.text);
+      log('job fired', j.type, j.id);
+    } catch (e) { log('job failed', j.id, e.message); }
+  }
+  for (const j of skipped) await live.toSelf(`Skipped scheduled message #${j.id} to ${j.toLabel}: it was due ${fmt(j.at)} while I was offline.`).catch(() => {});
+}, 20_000);
+
+// ---- self-editing (owner only, approval required) ----
+async function proposeDev(instruction) {
+  const r = await fetch(GATEWAY, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GATEWAY_KEY}` },
+    body: JSON.stringify({ model: process.env.PING_DEV_MODEL || 'group/coder', messages: devMessages(DIR, instruction), max_tokens: 16000 }),
+    signal: AbortSignal.timeout(600_000),
+  });
+  const j = await r.json().catch(() => ({}));
+  const text = j?.choices?.[0]?.message?.content;
+  if (!text) throw new Error(j?.error?.message || `gateway HTTP ${r.status}`);
+  return parseDevReply(text);
 }
 
 // Read an attachment from a /darsh message (called only after the privacy gate passed).
@@ -122,6 +185,7 @@ async function start() {
   };
   const selfJid = () => jidNormalizedUser(sock.user.id);
   const toSelf = (text) => send(selfJid(), text);
+  live = { send: (jid, text) => send(jid, text), toSelf };
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
     if (qr) {
@@ -175,6 +239,16 @@ async function start() {
             await send(chatId, `${d.number ? '+' + d.number + ' added.' : 'Give a number: /darsh allow +91…'}`, msg); break;
           case 'revoke': delete state.allowed[d.number]; history.delete(d.number); save();
             await send(chatId, `+${d.number} removed.`, msg); break;
+          case 'dev': {
+            if (!d.instruction) { await send(chatId, 'Say what to change: /darsh dev <change>', msg); break; }
+            await toSelf('Working on that change. This can take a few minutes.');
+            const change = await proposeDev(d.instruction).catch(e => ({ error: e.message }));
+            if (change.error) { await toSelf(`Couldn't prepare the change: ${change.error}`); break; }
+            const id = state.nextId++;
+            state.pending[id] = { type: 'dev', at: Date.now() }; pendingDev.set(id, change); save();
+            await toSelf(`*Code change #${id}*\n${change.summary}\nFiles: ${diffStat(DIR, change)}\n\nReply *y${id}* to apply (tests run first, auto rollback if they fail) or *n${id}* to drop.`);
+            break;
+          }
           case 'pause': state.paused = true; save(); await send(chatId, `Paused for everyone except you.`, msg); break;
           case 'resume': state.paused = false; save(); await send(chatId, `Resumed.`, msg); break;
 
@@ -188,8 +262,22 @@ async function start() {
           }
           case 'approve': case 'deny': {
             const p = state.pending[d.id];
-            if (!p) { await toSelf(`No pending request #${d.id}.`); break; }
+            if (!p) { await toSelf(`Nothing waiting with #${d.id}.`); break; }
             delete state.pending[d.id];
+            if (p.type === 'send') {
+              const job = (state.jobs || []).find(j => j.id === p.jobId);
+              if (d.kind === 'deny' || !job) { state.jobs = (state.jobs || []).filter(j => j.id !== p.jobId); save(); await toSelf(`Cancelled #${d.id}.`); break; }
+              job.status = 'active'; save(); await toSelf(`Confirmed. #${d.id} goes to ${job.toLabel} at ${fmt(job.at)}.`); break;
+            }
+            if (p.type === 'dev') {
+              const change = pendingDev.get(d.id); pendingDev.delete(d.id); save();
+              if (d.kind === 'deny' || !change) { await toSelf(`Dropped change #${d.id}.`); break; }
+              const res = applyDev(DIR, change);
+              if (!res.ok) { await toSelf(`Change #${d.id} failed its checks and was rolled back: ${res.detail}`); break; }
+              await toSelf(`Change #${d.id} applied (${res.detail}). Restarting.`);
+              setTimeout(() => process.exit(1), 1500);   // launchd restarts on non-zero exit
+              break;
+            }
             if (d.kind === 'deny') { save(); await toSelf(`Ignored #${d.id}.`); break; }
             state.allowed[p.number] = { name: p.name, since: new Date().toISOString() }; save();
             await toSelf(`${p.name} (+${p.number}) approved. Answering them now.`);
@@ -204,7 +292,7 @@ async function start() {
             if (!d.owner && !underRate(who)) { await send(chatId, `Too many messages. Try again later.`, msg); break; }
             await sock.sendPresenceUpdate('composing', chatId).catch(() => {});
             const att = await readAttachment(msg).catch(e => ({ kind: 'text', name: 'file', text: `(Couldn't read the file: ${e.message})` }));
-            const res = await ask(who, d.question, att).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+            const res = await ask(who, d.question, att, { chatId }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
             await deliver(chatId, res, msg);
             break;
           }

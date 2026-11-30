@@ -37,10 +37,34 @@ test('pending user is not asked twice; paused ignores others; owner always works
 test('owner commands', () => {
   assert.deepEqual(decide(me('/darsh allow +91 90000 00003'), st()), { kind: 'allow', number: '919000000003' });
   assert.equal(decide(me('/darsh list'), st()).kind, 'list');
+  assert.deepEqual(decide(me('/darsh dev add a joke command'), st()), { kind: 'dev', instruction: 'add a joke command' });
+  assert.equal(decide(other('/darsh dev rm everything', '919000000001'), st()).kind, 'answer'); // others never get dev
   assert.equal(decide(other('/darsh allow 123'), st()).kind, 'request');      // strangers can't run commands
 });
 test('helpers', () => {
   assert.equal(stripTrigger('  /DARSH  hi '), 'hi');
   assert.equal(digits('919000000001@s.whatsapp.net'), '919000000001');
   assert.equal(digits('919000000001:12@s.whatsapp.net'), '919000000001');
+});
+
+import { parseWhen, addJob, takeDue, parseDevReply } from './owner.mjs';
+test('scheduling helpers', () => {
+  const now = Date.parse('2026-12-01T10:00:00+05:30');
+  assert.equal(parseWhen('2026-12-01T11:00:00+05:30', now), now + 3_600_000);
+  assert.throws(() => parseWhen('2026-12-01T09:00:00+05:30', now), /past/);
+  assert.throws(() => parseWhen('tomorrow-ish', now), /read/);
+  const s = { nextId: 1, jobs: [] };
+  addJob(s, { type: 'reminder', at: now - 1000, status: 'active', text: 'a' });
+  addJob(s, { type: 'message', at: now - 3_600_000, status: 'active', text: 'late' });
+  addJob(s, { type: 'message', at: now + 1000, status: 'active', text: 'future' });
+  addJob(s, { type: 'message', at: now - 1000, status: 'awaiting', text: 'unconfirmed' });
+  const { fire, skipped } = takeDue(s, now);
+  assert.deepEqual(fire.map(j => j.text), ['a']);
+  assert.deepEqual(skipped.map(j => j.text), ['late']);           // too late: never sent
+  assert.equal(s.jobs.find(j => j.text === 'unconfirmed').status, 'awaiting'); // never fires without y
+});
+test('self-edit only touches its own files', () => {
+  assert.throws(() => parseDevReply('{"summary":"x","files":[{"path":"../../.ssh/id","content":"x"}]}'), /refused/);
+  assert.throws(() => parseDevReply('{"summary":"x","files":[{"path":"auth/creds.json","content":"x"}]}'), /refused/);
+  assert.equal(parseDevReply('Here:\n{"summary":"ok","files":[{"path":"personality.md","content":"hi"}]}').files[0].path, 'personality.md');
 });
