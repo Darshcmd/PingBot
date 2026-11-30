@@ -46,7 +46,7 @@ case "${1:-status}" in
     # Consistent FreeLLMAPI snapshot (keys stay encrypted; secrets.env holds the key to them).
     f="$GW/backups/freeapi-$(date +%Y%m%d-%H%M).db"
     sqlite3 "$GW/data/freeapi.db" ".backup '$f'" && chmod 600 "$f" && echo "FreeLLMAPI -> $f"
-    echo "Magpie (providers, accounts, groups, MCP): run  magpie backup  — it asks for a passphrase"
+    echo "Magpie (providers, accounts, groups, MCP): run  magpie backup: it asks for a passphrase"
     ;;
   update)
     export PATH="$NODE_BIN:$PATH" npm_config_python=/usr/bin/python3

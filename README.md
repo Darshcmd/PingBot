@@ -1,102 +1,263 @@
-# PingBot — "Ping", a self-hosted AI gateway
+<p align="center">
+  <img src="assets/banner.jpg" alt="PingBot: a self-hosted AI gateway" width="100%">
+</p>
 
-Ping routes every coding agent and chat client through one endpoint that fails over between
-paid subscriptions and pooled free API tiers. It is built from two existing open-source tools,
-built from source and run natively (no Docker):
+<h1 align="center">PingBot</h1>
 
-- **[Magpie](https://github.com/yetone/magpie)** (MIT) on a Mac — role groups with ordered
-  failover, subscription sign-ins, shared MCP tools and shared long-term memory.
-- **[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** (MIT) — pools free API tiers
-  (~721M free tokens/month per its dashboard), runs 24/7 on an old 32-bit Android tablet.
+<p align="center">
+  <b>One endpoint. Many models. Zero subscriptions wasted.</b><br>
+  A self-hosted AI gateway that routes every agent and chat through the best model available,<br>
+  falls back automatically when one runs out, and answers you on WhatsApp.
+</p>
 
-## Architecture
+<p align="center">
+  <img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-yes-0f766e?style=flat-square">
+  <img alt="No Docker" src="https://img.shields.io/badge/docker-not%20needed-334155?style=flat-square">
+  <img alt="Free tier pool" src="https://img.shields.io/badge/free%20tokens-~721M%2Fmonth-d97706?style=flat-square">
+  <img alt="Runs 24/7" src="https://img.shields.io/badge/runs-24%2F7%20on%20an%20old%20tablet-6d28d9?style=flat-square">
+  <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#-what-it-does">What it does</a> ·
+  <a href="#-how-it-fits-together">Architecture</a> ·
+  <a href="#-roles">Roles</a> ·
+  <a href="#-ping-on-whatsapp">Ping on WhatsApp</a> ·
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#-faq">FAQ</a>
+</p>
+
+---
+
+## ✦ What it does
+
+| | |
+|---|---|
+| 🔀 **Smart failover** | Each request tries the strongest model first, then drops to the next one the moment a limit hits. You never see "quota exceeded". |
+| 🎯 **Right model, right job** | Four roles (planner, coder, fast, reviewer), each with its own ordered list of models. |
+| 🆓 **Free pool, stacked** | Google AI Studio, NVIDIA, Z.ai, Groq, Mistral, OpenRouter and more, pooled behind one key. Around 721M free tokens a month. |
+| 🧠 **Shared memory** | Every agent reads and writes the same long-term memory, so what one learns, all know. |
+| 🔌 **Shared tools** | Live library docs and browser control, plugged in once and shared by every agent. |
+| 📱 **WhatsApp assistant** | Ask with `/darsh` from any chat. It writes answers, PDFs, files and images, and reads what you send it. |
+| 🔋 **24/7 on old hardware** | The free pool runs on a 2017 Android tablet, reachable from anywhere over a private network. |
+
+Built from two existing open-source projects, compiled from source, no Docker:
+**[Magpie](https://github.com/yetone/magpie)** (routing, subscriptions, tools, memory) and
+**[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** (the free-tier pool).
+
+---
+
+## ✦ How it fits together
+
+```mermaid
+flowchart TD
+    A["Codex · Cline · any OpenAI client"] -->|model = group/role| M
+    W["WhatsApp: /darsh ..."] --> P["Ping bot"] --> M
+    M["Magpie gateway<br/>roles · failover · MCP hub · memory"]
+    M --> S1["Antigravity<br/>Claude Opus 4.6 · Sonnet 4.6 · Gemini 4"]
+    M --> S2["ChatGPT · Copilot"]
+    M --> F1["FreeLLMAPI on the Mac"]
+    M -.Tailscale.-> F2["FreeLLMAPI on the tablet (24/7)"]
+    F1 --> FP["Google · NVIDIA · Z.ai · Groq · Mistral · OpenRouter"]
+    F2 --> FP
+```
+
+<details>
+<summary><b>Plain-text version of the diagram</b></summary>
 
 ```
-Codex, Cline (and any OpenAI/Anthropic-compatible client)
-        │  model = group/<role>
-        ▼
-Magpie  127.0.0.1:3425  (Mac)   role groups · subscriptions · MCP hub (context7, playwright, memory)
-   ├─ Antigravity (Google): Claude Opus 4.6, Sonnet 4.6, Gemini 4 Hydrogen
-   ├─ ChatGPT            ├─ Copilot Free
-   ├─ FreeLLMAPI 127.0.0.1:3001 (Mac)
-   └─ FreeLLMAPI on tablet ── Tailscale ── <tablet-tailscale-ip>:3001   (24/7, Termux)
-          Google AI Studio · NVIDIA · Zhipu/Z.ai · Groq · Mistral · OpenRouter · keyless pools
+Codex, Cline, any client        WhatsApp (/darsh)
+          │                            │
+          └────────► Magpie ◄──── Ping bot
+                       │
+     ┌─────────────────┼──────────────────────┐
+ Antigravity      ChatGPT, Copilot      FreeLLMAPI (Mac + tablet over Tailscale)
+ Opus/Sonnet 4.6                         Google · NVIDIA · Z.ai · Groq · Mistral …
+```
+</details>
+
+---
+
+## ✦ Roles
+
+Point any client at the gateway and pick a role as the model name.
+
+| Model | Job | Tried in this order |
+|---|---|---|
+| `group/planner` | plans, architecture, specs | Opus 4.6 → Gemini 4 Hydrogen → ChatGPT → Copilot → free pool |
+| `group/coder` | writing and fixing code | Sonnet 4.6 → Gemini Flash → Copilot → free pool |
+| `group/fast` | tests, lint, docs, commit messages | free small models → Gemini Flash → Copilot |
+| `group/reviewer` | code review, second opinions | Gemini 4 Hydrogen → Opus 4.6 → ChatGPT → Fusion panel |
+
+<details>
+<summary><b>What "free pool" means here</b></summary>
+
+FreeLLMAPI groups its models into tiers: `tier:pro` (frontier), `tier:mid` (large) and
+`tier:normal` (medium and small). Inside a tier it rotates across every provider you hold a key
+for. When a whole tier is used up, Magpie moves the request to the next entry in the role.
+Provider order is generated by [`scripts/make-order.py`](scripts/make-order.py): your keyed
+providers first, ranked by quality and speed, unknown resellers last.
+</details>
+
+<details>
+<summary><b>Connect a client</b></summary>
+
+| Client type | Base URL | Key | Model |
+|---|---|---|---|
+| OpenAI-compatible | `http://127.0.0.1:3425/v1` | your Magpie key | `group/coder` |
+| Anthropic-compatible | `http://127.0.0.1:3425` | your Magpie key | `group/coder` |
+
+Magpie can also switch supported agents for you: `magpie codex group/coder`, undo with `magpie codex default`.
+</details>
+
+---
+
+## ✦ Ping on WhatsApp
+
+Ping is an assistant that lives in your own WhatsApp as a linked device. **Privacy comes first:
+it only ever reads messages that start with `/darsh`.** Every other message, in every chat, is
+dropped before it is stored, logged or sent anywhere.
+
+```text
+Friend:  /darsh what's a good name for a coffee shop?
+You (in your own chat):  Request #4 · Rahul wants to use the assistant. Reply y4 or n4
+You:     y4
+Friend:  ← "Grounds & Co. Short, warm, easy to say."
 ```
 
-## Roles
+| You send | Ping does |
+|---|---|
+| `/darsh <question>` | answers in a few plain sentences |
+| `/darsh make a pdf with ...` | sends a PDF |
+| `/darsh make an image of ...` | sends a generated image |
+| a PDF or photo with caption `/darsh summarise this` | reads it and answers |
 
-| Model            | Job                                  | Order tried (summary)                                              |
-|------------------|--------------------------------------|--------------------------------------------------------------------|
-| `group/planner`  | plans, architecture, specs           | Opus 4.6 → Gemini 4 Hydrogen → ChatGPT → Copilot → free mid → free top |
-| `group/coder`    | writing and fixing code              | Sonnet 4.6 → Gemini Flash → Copilot → free mid → top → small        |
-| `group/fast`     | tests, lint, docs, commit messages   | free small → Gemini Flash → Copilot → free mid                     |
-| `group/reviewer` | review, second opinions              | Gemini 4 Hydrogen → Opus 4.6 → ChatGPT → Copilot → Fusion          |
+<details>
+<summary><b>Access rules</b></summary>
 
-"free top/mid/small" are FreeLLMAPI's Opus/Sonnet/Haiku slots = `tier:pro` / `tier:mid` /
-`tier:normal`. Codex and Cline point at `group/coder`. Any other client: base URL
-`http://127.0.0.1:3425/v1` (OpenAI) or `http://127.0.0.1:3425` (Anthropic), model `group/<role>`.
+- Someone's **first** `/darsh` sends you a request in your "Message yourself" chat. Reply `y<id>` to allow them, `n<id>` to ignore.
+- Approved people can use `/darsh` freely after that.
+- Your own `/darsh` works anywhere, no approval needed.
+- Owner commands: `/darsh help`, `allow <number>`, `revoke <number>`, `list`, `pause`, `resume`.
+- Rate limited per person. Files are only downloaded when the caption starts with `/darsh`.
+</details>
 
-**Shared tools and memory:** context7, playwright and the official
-`@modelcontextprotocol/server-memory` run once in Magpie's MCP hub and are shared by every agent.
-Agent rules for memory live in [`memory/INSTRUCTIONS.md`](memory/INSTRUCTIONS.md).
+<details>
+<summary><b>Personality</b></summary>
 
-## Setup
+Replies follow [`ping/personality.md`](ping/personality.md): short, direct sentences in the
+style of Ernest Hemingway. Plain words, concrete facts, no filler, no emojis unless you use them
+first. It answers in your language, and it says it is an automated assistant if sincerely asked.
+Edit the file any time; it is re-read on every message.
+</details>
 
-- Mac: [docs/mac-setup.md](docs/mac-setup.md)
-- Tablet (24/7 free pool): [docs/tablet-setup.md](docs/tablet-setup.md)
-- What went wrong and how it was fixed: [docs/lessons.md](docs/lessons.md)
+> [!WARNING]
+> Ping uses an unofficial WhatsApp connection (Baileys). WhatsApp can ban numbers for
+> automation. The approval step keeps Ping quiet, but the risk is not zero.
 
-Scripts in [`scripts/`](scripts/) assume they live in `~/ai-gateway/`.
+---
 
-## Daily commands
+## ✦ Quick start
+
+<details open>
+<summary><b>1. Gateway on a Mac</b></summary>
+
+Full guide: [docs/mac-setup.md](docs/mac-setup.md)
+
+1. Build [Magpie](https://github.com/yetone/magpie) (`make app`) and [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) (`npm install && npm run build`) from source.
+2. Run FreeLLMAPI as a login service with [`scripts/run-freellmapi.sh`](scripts/run-freellmapi.sh).
+3. Add your free API keys in the FreeLLMAPI dashboard, then rank them with `python3 scripts/make-order.py`.
+4. In Magpie, add FreeLLMAPI as a provider and create the four role groups.
+5. Check everything with `aigw test`.
+</details>
+
+<details>
+<summary><b>2. The 24/7 tablet</b></summary>
+
+Full guide: [docs/tablet-setup.md](docs/tablet-setup.md)
+
+Any old Android works, even 32-bit. Termux runs FreeLLMAPI as a service that restarts on
+crash and starts at boot. Tailscale makes it reachable from anywhere. Setup can be done
+entirely over USB with `adb`.
+</details>
+
+<details>
+<summary><b>3. Ping on WhatsApp</b></summary>
 
 ```bash
-aigw status        # both services up? which keys
-aigw test          # one request through every role + who served it
+cd ping
+npm install
+node --test test.mjs     # privacy and approval rules
+node ping.mjs            # scan the QR: WhatsApp → Linked devices → Link a device
+```
+
+Defaults: gateway `http://127.0.0.1:3425/v1`, model `group/coder`.
+Override with `PING_GATEWAY` and `PING_MODEL`.
+</details>
+
+<details>
+<summary><b>Daily commands</b></summary>
+
+```bash
+aigw status        # services up? which keys?
+aigw test          # one request through every role, and who answered
 aigw restart       # restart FreeLLMAPI
-aigw logs          # follow FreeLLMAPI log
-aigw backup        # snapshot the FreeLLMAPI DB
-TABLET_IP=<tablet-tailscale-ip> aigw sync-tablet   # push keys + provider order to the tablet
-TABLET_IP=<tablet-tailscale-ip> aigw tablet        # SSH into Termux
-aigw update        # pull + rebuild both from source
-magpie accounts    # subscriptions and remaining allowance
+aigw logs          # follow the log
+aigw backup        # snapshot the key database
+TABLET_IP=<ip> aigw sync-tablet   # push keys and provider order to the tablet
+TABLET_IP=<ip> aigw tablet        # open a shell on the tablet
+```
+</details>
+
+---
+
+## ✦ FAQ
+
+<details>
+<summary><b>Is it really free?</b></summary>
+
+The software is free and open source. The free pool uses providers' free tiers, which have
+daily and monthly limits. Paid subscriptions you already hold (like a Google plan) slot in on top.
+</details>
+
+<details>
+<summary><b>Do I get unlimited Claude or GPT?</b></summary>
+
+No. Top models come only from subscriptions you hold, with their normal limits. The free pool
+is mostly fast and mid-sized models. Failover means you rarely hit a wall, not that the walls are gone.
+</details>
+
+<details>
+<summary><b>Can one free provider be used with many accounts?</b></summary>
+
+Don't. Providers ban account farming, often taking your real account with it. PingBot stacks
+different providers, one account each.
+</details>
+
+<details>
+<summary><b>What went wrong while building this?</b></summary>
+
+Plenty, and it's all in [docs/lessons.md](docs/lessons.md): blocked downloads, broken
+toolchains, a 32-bit tablet, and busy free models.
+</details>
+
+---
+
+## ✦ Repository map
+
+```text
+assets/       banner
+docs/         mac-setup · tablet-setup · lessons
+memory/       shared-memory rules for agents
+ping/         WhatsApp assistant (bot, rules, tools, tests, personality)
+scripts/      aigw, provider ordering, start scripts, tablet setup
 ```
 
-## Limits
+## ✦ Credits
 
-- Copilot Free: ~200 chat requests/day, no premium models.
-- Google's free Flash models often return 503 "high demand"; mid tier is tried before top.
-- Antigravity's first request after idle can take minutes (cold start).
-- Tablet: 2 GB RAM, FreeLLMAPI capped at 512 MB; needs power and internet at all times.
+- [Magpie](https://github.com/yetone/magpie) by yetone, MIT
+- [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) by tashfeenahmed, MIT
+- [Baileys](https://github.com/WhiskeySockets/Baileys), [pdfkit](https://pdfkit.org), [pdf-parse](https://www.npmjs.com/package/pdf-parse), [Model Context Protocol servers](https://github.com/modelcontextprotocol/servers)
+- Banner generated with a free image model through FreeLLMAPI
 
-## Credits and licences
-
-- Magpie — https://github.com/yetone/magpie — MIT
-- FreeLLMAPI — https://github.com/tashfeenahmed/freellmapi — MIT
-- MCP memory server — `@modelcontextprotocol/server-memory`
-
-This repo's own docs and scripts: MIT, see [LICENSE](LICENSE).
-
-## Roadmap
-
-- **Ping assistant** on WhatsApp/Telegram: replies only when the owner types a trigger such as
-  `/ping`, uses the gateway roles for models and shares the same long-term memory (its own Magpie
-  gateway key, memory via `/mcp/magpie/hub/<name>`).
-- Move the Mac side to a 64-bit always-on server (`scripts/server-setup.sh`).
-
-## Ping — the WhatsApp assistant (`ping/`)
-
-Runs on your own WhatsApp number as a linked device (Baileys). Privacy first:
-**only messages starting with `/darsh` are ever read** — nothing else is opened, logged or sent to a model.
-
-- Someone's first `/darsh` → you get "Request #id" in your own chat → reply `y<id>` / `n<id>`. Approved people can then use `/darsh` freely.
-- Owner commands: `/darsh help | allow <number> | revoke <number> | list | pause | resume`.
-- Tools: makes PDFs (pdfkit), text/code files, images (FreeLLMAPI `/v1/images/generations`); reads PDFs (pdf-parse), text files and photos sent with a `/darsh` caption.
-- Personality: `ping/personality.md` (Hemingway style: short, plain, concrete; re-read on every message).
-- Brain: Magpie `group/coder` at `http://127.0.0.1:3425/v1` (override with `PING_GATEWAY`, `PING_MODEL`).
-
-```bash
-cd ping && npm install && node --test test.mjs && node ping.mjs   # scan the QR: WhatsApp → Linked devices
-```
-
-WhatsApp can ban numbers for unofficial automation; the approval step keeps Ping quiet, but the risk is not zero.
+<p align="center"><sub>MIT licensed · built for one person, shared for anyone</sub></p>

@@ -7,7 +7,7 @@ The tablet is `armeabi-v7a`, so it runs **FreeLLMAPI only** (Magpie is 64-bit-on
 3. Install Tailscale on tablet and Mac (same account).
 4. Initial access over USB: enable USB debugging, use `adb` to start Termux and `sshd` (port 8022),
    then install an SSH key for Termux. After setup, USB debugging can be turned off.
-5. On the Mac (same Wi-Fi): `scripts/make-bundle.sh` — encrypts the keys + a pre-built FreeLLMAPI with
+5. On the Mac (same Wi-Fi): `scripts/make-bundle.sh`: encrypts the keys + a pre-built FreeLLMAPI with
    a passphrase and serves it at `<mac-lan-ip>`; it prints the command to run in Termux.
 6. In Termux run the printed command (`scripts/phone-setup.sh`): installs Node 22, sets up a runit
    service `freellmapi` (512 MB cap, restart on crash) and a Termux:Boot hook.

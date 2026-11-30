@@ -58,10 +58,10 @@ export function decide(m, state) {
 }
 
 export const HELP = `Commands (owner only)
-/darsh <question> — ask anywhere
-/darsh allow <number> — let someone use the assistant
-/darsh revoke <number> — remove them
-/darsh list — who can use it
-/darsh pause | resume — off/on for others
+/darsh <question>: ask anywhere
+/darsh allow <number>: let someone use the assistant
+/darsh revoke <number>: remove them
+/darsh list: who can use it
+/darsh pause | resume: off/on for others
 In this chat: y<id> approves a request, n<id> ignores it.
 Only messages starting with /darsh are ever read.`;

@@ -91,7 +91,7 @@ EOF
 else
   cat <<EOF
 
-  Done (FreeLLMAPI only — 32-bit tablet).
+  Done (FreeLLMAPI only: 32-bit tablet).
   Over Tailscale:  API        http://<tablet-tailscale-ip>:3001/v1   key: the unified key (dashboard header)
                    dashboard  http://<tablet-tailscale-ip>:3001      (your FreeLLMAPI login)
   Models: claude-opus-4-5 / claude-sonnet-4-5 / claude-haiku-4-5 = top / mid / small free tiers, fusion = review panel.

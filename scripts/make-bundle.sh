@@ -32,6 +32,6 @@ cat <<EOF
 
     curl -fsSLO http://$IP:8765/phone-setup.sh && bash phone-setup.sh http://$IP:8765
 
-Serving $OUT on http://$IP:8765 — press Ctrl-C after the phone has downloaded everything.
+Serving $OUT on http://$IP:8765: press Ctrl-C after the phone has downloaded everything.
 EOF
 cd "$OUT" && /usr/bin/python3 -m http.server 8765 --bind "$IP"

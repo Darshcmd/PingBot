@@ -1,6 +1,6 @@
-// Ping — WhatsApp assistant on the owner's number (Baileys = WhatsApp "Linked device").
+// Ping: WhatsApp assistant on the owner's number (Baileys = WhatsApp "Linked device").
 // Privacy: every message goes through rules.decide() first; anything not starting with /darsh
-// is dropped there — never logged, stored or sent to an AI.
+// is dropped there: never logged, stored or sent to an AI.
 import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, jidNormalizedUser, downloadMediaMessage } from 'baileys';
 import { TOOL_SPECS, runTool } from './tools.mjs';
 import pino from 'pino';
@@ -18,11 +18,11 @@ const MODEL = process.env.PING_MODEL || 'group/coder';
 const HISTORY_TURNS = 6;                    // per person, in memory only, /darsh messages only
 const RATE_PER_HOUR = 30;                   // per non-owner person
 
-// Personality lives in personality.md — edit it any time; it's re-read on every request.
+// Personality lives in personality.md: edit it any time; it's re-read on every request.
 const personality = () => { try { return fs.readFileSync(path.join(DIR, 'personality.md'), 'utf8'); } catch { return "You are Darsh's assistant. Be brief."; } };
 const log = (...a) => console.log(new Date().toISOString(), ...a);   // never logs message text
 
-// ---- state (allowed people, pending requests) — no message history is persisted ----
+// ---- state (allowed people, pending requests): no message history is persisted ----
 let state = { allowed: {}, pending: {}, nextId: 1, paused: false };
 try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }; } catch {}
 const save = () => { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1)); fs.chmodSync(STATE_FILE, 0o600); };
@@ -32,7 +32,7 @@ const rate = new Map();                     // number -> [timestamps]
 const sentIds = new Set();                  // our own outgoing messages, to avoid loops
 const pendingMsgs = new Map();              // request id -> original /darsh message (RAM only, for its attachment)
 
-const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool — never say you can't make files. After a tool runs, reply with at most one short line, or nothing.`;
+const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a tool runs, reply with at most one short line, or nothing.`;
 
 // attachment = { kind: 'text', name, text } | { kind: 'image', dataUrl } (only from /darsh messages)
 async function ask(number, question, attachment) {
@@ -127,7 +127,7 @@ async function start() {
     if (qr) {
       const png = path.join(DIR, 'link-whatsapp.png');
       await QRCode.toFile(png, qr, { width: 420 });
-      log('QR ready — scan it: WhatsApp → Settings → Linked devices → Link a device. File:', png);
+      log('QR ready: scan it: WhatsApp → Settings → Linked devices → Link a device. File:', png);
       if (process.env.PING_OPEN_QR !== '0') execFile('open', [png]);
     }
     if (connection === 'open') {
@@ -137,9 +137,9 @@ async function start() {
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
-        log('logged out from the phone — delete ping/auth and relink'); process.exit(2);
+        log('logged out from the phone: delete ping/auth and relink'); process.exit(2);
       }
-      log('connection closed (code', code, ') — reconnecting'); setTimeout(start, 5000);
+      log('connection closed (code', code, '): reconnecting'); setTimeout(start, 5000);
     }
   });
 
@@ -161,7 +161,7 @@ async function start() {
                                   : (msg.key.remoteJidAlt || chatId);
         const m = { text, fromMe, inSelfChat, senderNumber: digits(senderJid), senderName: msg.pushName, chatId };
 
-        const d = decide(m, state);                     // privacy gate — non-/darsh stops here
+        const d = decide(m, state);                     // privacy gate: non-/darsh stops here
         if (d.kind === 'ignore') continue;
         log('action', d.kind);
 
