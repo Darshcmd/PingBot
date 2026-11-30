@@ -1,0 +1,62 @@
+#!/bin/zsh
+# Control script for the local AI gateway (Magpie + FreeLLMAPI). See README.md.
+set -u
+GW="$HOME/ai-gateway"
+NODE_BIN=/opt/homebrew/opt/node@22/bin
+MAGPIE="$HOME/.local/bin/magpie"
+LABEL="gui/$(id -u)/com.aigateway.freellmapi"
+
+up() { curl -fsS -m 3 "$1" >/dev/null 2>&1 && echo "up" || echo "DOWN"; }
+
+case "${1:-status}" in
+  status)
+    echo "FreeLLMAPI  127.0.0.1:3001  $(up http://127.0.0.1:3001/api/ping)"
+    echo "Magpie      127.0.0.1:3425  $(up http://127.0.0.1:3425/v1/models)"
+    echo; echo "Provider keys in FreeLLMAPI:"
+    sqlite3 -readonly "$GW/data/freeapi.db" "select '  '||platform||'  '||count(*)||' key(s)' from api_keys group by platform;"
+    echo; "$MAGPIE" groups 2>/dev/null
+    ;;
+  test)
+    for g in planner coder fast reviewer; do
+      printf "%-9s " "$g"
+      curl -sS -m 120 http://127.0.0.1:3425/v1/chat/completions \
+        -H 'Content-Type: application/json' -H 'Authorization: Bearer magpie' \
+        -d "{\"model\":\"group/$g\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with one short sentence: which model are you?\"}],\"max_tokens\":200}" |
+      "$NODE_BIN/node" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(((j.choices?.[0]?.message?.content)||JSON.stringify(j.error||j)).replace(/\s+/g," ").slice(0,110))}catch{console.log("error:",s.slice(0,110))}})'
+    done
+    echo; echo "Served by (latest first):"
+    sqlite3 -readonly "$GW/data/freeapi.db" "select '  '||platform||'  '||model_id||'  '||status from requests order by rowid desc limit 8;"
+    ;;
+  restart) launchctl kickstart -k "$LABEL" && sleep 3 && "$0" status ;;
+  stop)    launchctl bootout "$LABEL" ;;
+  start)   launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.aigateway.freellmapi.plist" ;;
+  logs)    tail -f "$GW/logs/freellmapi.log" ;;
+  sync-tablet)
+    # Push current keys DB + provider order to the tablet over Tailscale, then restart it there.
+    TAB="${TABLET_IP:?set TABLET_IP to <tablet-tailscale-ip>}"; SSHT=(ssh -q -o ConnectTimeout=10 -i "$GW/phone/tablet_ssh_key" -p 8022 "$TAB")
+    snap="$(mktemp)"; sqlite3 "$GW/data/freeapi.db" ".backup '$snap'"
+    "${SSHT[@]}" 'export SVDIR=$PREFIX/var/service; sv down freellmapi' &&
+    "${SSHT[@]}" 'cat > ~/ai-gateway/data/freeapi.db; rm -f ~/ai-gateway/data/freeapi.db-wal ~/ai-gateway/data/freeapi.db-shm' < "$snap" &&
+    "${SSHT[@]}" 'cat > ~/ai-gateway/freellmapi-config.json' < "$GW/freellmapi-config.json" &&
+    "${SSHT[@]}" 'export SVDIR=$PREFIX/var/service; sv up freellmapi; for i in $(seq 1 30); do curl -fs -m 3 http://127.0.0.1:3001/api/ping >/dev/null && echo "tablet synced and up" && break; sleep 4; done'
+    rm -f "$snap"
+    ;;
+  tablet) ssh -i "$GW/phone/tablet_ssh_key" -p 8022 "${TABLET_IP:?set TABLET_IP}" ;;
+  backup)
+    # Consistent FreeLLMAPI snapshot (keys stay encrypted; secrets.env holds the key to them).
+    f="$GW/backups/freeapi-$(date +%Y%m%d-%H%M).db"
+    sqlite3 "$GW/data/freeapi.db" ".backup '$f'" && chmod 600 "$f" && echo "FreeLLMAPI -> $f"
+    echo "Magpie (providers, accounts, groups, MCP): run  magpie backup  — it asks for a passphrase"
+    ;;
+  update)
+    export PATH="$NODE_BIN:$PATH" npm_config_python=/usr/bin/python3
+    cp "$GW/data/freeapi.db" "$GW/data/freeapi.db.bak-$(date +%Y%m%d%H%M)"
+    ( cd "$GW/src/freellmapi" && git pull --ff-only && npm install && npm run build &&
+      cd server && npm install better-sqlite3 --no-save --build-from-source ) || { echo "FreeLLMAPI update failed"; exit 1; }
+    ( cd "$GW/src/magpie" && git pull --ff-only && make app ) || { echo "Magpie update failed"; exit 1; }
+    osascript -e 'quit app "magpie"' 2>/dev/null; sleep 2
+    rm -rf "$HOME/Applications/magpie.app" && cp -R "$GW/src/magpie/magpie.app" "$HOME/Applications/" && open "$HOME/Applications/magpie.app"
+    "$0" restart
+    ;;
+  *) echo "usage: aigw status|test|restart|start|stop|logs|backup|update|sync-tablet|tablet" ;;
+esac

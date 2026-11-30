@@ -1,0 +1,13 @@
+secrets.env
+*.env
+*.db
+*.db-*
+*.jsonl
+backups/
+data/
+logs/
+*_key
+*_key.pub
+*.pem
+freellmapi-config.json
+.DS_Store
