@@ -83,3 +83,20 @@ This repo's own docs and scripts: MIT, see [LICENSE](LICENSE).
   `/ping`, uses the gateway roles for models and shares the same long-term memory (its own Magpie
   gateway key, memory via `/mcp/magpie/hub/<name>`).
 - Move the Mac side to a 64-bit always-on server (`scripts/server-setup.sh`).
+
+## Ping — the WhatsApp assistant (`ping/`)
+
+Runs on your own WhatsApp number as a linked device (Baileys). Privacy first:
+**only messages starting with `/darsh` are ever read** — nothing else is opened, logged or sent to a model.
+
+- Someone's first `/darsh` → you get "Request #id" in your own chat → reply `y<id>` / `n<id>`. Approved people can then use `/darsh` freely.
+- Owner commands: `/darsh help | allow <number> | revoke <number> | list | pause | resume`.
+- Tools: makes PDFs (pdfkit), text/code files, images (FreeLLMAPI `/v1/images/generations`); reads PDFs (pdf-parse), text files and photos sent with a `/darsh` caption.
+- Personality: `ping/personality.md` (Hemingway style: short, plain, concrete; re-read on every message).
+- Brain: Magpie `group/coder` at `http://127.0.0.1:3425/v1` (override with `PING_GATEWAY`, `PING_MODEL`).
+
+```bash
+cd ping && npm install && node --test test.mjs && node ping.mjs   # scan the QR: WhatsApp → Linked devices
+```
+
+WhatsApp can ban numbers for unofficial automation; the approval step keeps Ping quiet, but the risk is not zero.

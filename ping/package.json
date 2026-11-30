@@ -1,0 +1,1 @@
+{"name":"ping","private":true,"type":"module","main":"ping.mjs","scripts":{"start":"node ping.mjs","test":"node --test test.mjs"},"dependencies":{"baileys":"^7.0.0-rc14","pdf-parse":"^1.1.1","pdfkit":"^0.21.0","pino":"^10.4.0","qrcode":"^1.5.4"}}

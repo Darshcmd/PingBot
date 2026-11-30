@@ -11,3 +11,7 @@ logs/
 *.pem
 freellmapi-config.json
 .DS_Store
+ping/auth/
+ping/state.json
+ping/node_modules/
+ping/link-whatsapp.png
