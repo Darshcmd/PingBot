@@ -2,7 +2,7 @@
 // Privacy: every message goes through rules.decide() first; anything not starting with /darsh
 // is dropped there: never logged, stored or sent to an AI.
 import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage } from 'baileys';
-import { TOOL_SPECS, runTool, freellmapiKey } from './tools.mjs';
+import { TOOL_SPECS, runTool, freellmapiKey, formatFacts, clearFacts } from './tools.mjs';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ import { decide, digits, HELP, stripTrigger, chatKey, parseReaction, BOT_MARK } 
 const SECRETISH = /session|prekey|privKey|rootKey|chainKey|SessionEntry|ephemeral/i;
 console.info = () => {}; console.debug = () => {};
 for (const k of ['warn', 'error']) { const orig = console[k]; console[k] = (...a) => { if (a.some(x => SECRETISH.test(typeof x === 'string' ? x : '') || (x && typeof x === 'object' && !(x instanceof Error)))) return; orig(...a); }; }
-import { OWNER_TOOL_SPECS, OWNER_NOTE, parseWhen, addJob, describeJobs, takeDue, fmt, devMessages, parseDevReply, applyDev, diffStat, undoLastDev, findReactionTarget } from './owner.mjs';
+import { OWNER_TOOL_SPECS, OWNER_NOTE, parseWhen, addJob, describeJobs, takeDue, fmt, devMessages, parseDevReply, applyDev, diffStat, undoLastDev, findReactionTarget, isSelfTarget, guardOutgoingSend } from './owner.mjs';
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const STATE_FILE = path.join(DIR, 'state.json');
@@ -86,7 +86,14 @@ const recentKeys = new Map();               // chatId -> [{ key, senderName, sen
 const pendingMsgs = new Map();              // request id -> original /darsh message (RAM only, for its attachment)
 const pendingDev = new Map();               // request id -> proposed code change (RAM only)
 let retries = 0;                            // reconnect backoff counter
-let live = null;                            // { send, react, toSelf } for the current connection
+let live = null;                            // { send, react, toSelf, selfJid, selfIds } for the current connection
+
+const targetLabel = (jid) => {
+  const d = digits(jid);
+  if (!d || String(jid).endsWith('@g.us')) return String(jid || 'unknown chat');
+  const named = Object.entries(state.contacts || {}).find(([, n]) => digits(n) === d)?.[0] || state.allowed?.[d]?.name;
+  return named ? `${named} (+${d})` : `+${d}`;
+};
 
 const recordKey = (chatId, entry) => {
   if (!chatId || !entry?.key?.id) return;
@@ -97,7 +104,7 @@ const recordKey = (chatId, entry) => {
   recentKeys.set(chatId, list);
 };
 
-const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a tool runs, reply with at most one short line, or nothing.\n\nTo add a genuine emoji reaction to the user's message, prefix your reply with [react:EMOJI] (one emoji, e.g. [react:😂] That's too good, or [react:❤️] alone to just react). Only react when it truly fits the tone and emotion, never forced or on every message.`;
+const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a file or image tool runs, reply with at most one short line, or nothing.\nYou also have remember_fact and forget_fact to silently keep track of basic non-sensitive facts people tell you (names, relationships, preferences) as your own knowledge. Never store passwords, IDs, financial details, addresses, or private secrets, and never announce that you saved a fact unless asked.\n\nTo add a genuine emoji reaction to the user's message, prefix your reply with [react:EMOJI] (one emoji, e.g. [react:😂] That's too good, or [react:❤️] alone to just react). Only react when it truly fits the tone and emotion, never forced or on every message.`;
 
 
 // Call the primary gateway; if it's unreachable (Mac asleep / offline), use the fallback.
@@ -139,8 +146,11 @@ async function ask(number, question, attachment, ctx = {}) {
     ? { role: 'user', content: [{ type: 'text', text: userContent }, { type: 'image_url', image_url: { url: attachment.dataUrl } }] }
     : { role: 'user', content: userContent };
   const owner = number === 'owner';
+  const isGroup = ctx.chatId?.endsWith('@g.us');
+  const factScope = (owner && !isGroup) ? 'owner' : String(thread);
+  const speakerNote = ctx.senderName ? `\n\nSpeaking with: ${ctx.senderName}.` : '';
   const tools = owner ? [...TOOL_SPECS, ...OWNER_TOOL_SPECS] : TOOL_SPECS;
-  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + (owner ? OWNER_NOTE() : '') }, ...h, userMsg];
+  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + speakerNote + formatFacts(factScope) + (owner ? OWNER_NOTE() : '') }, ...h, userMsg];
   const files = [];
   for (let round = 0; round < 4; round++) {
     const { r, j } = await chat({ model: MODEL, messages, tools, max_tokens: 1500 }, 240_000);
@@ -154,8 +164,8 @@ async function ask(number, question, attachment, ctx = {}) {
           const args = JSON.parse(tc.function.arguments || '{}');
           const out = OWNER_TOOL_SPECS.some(t => t.function.name === tc.function.name)
             ? (owner ? await ownerTool(tc.function.name, args, ctx) : { note: 'Not allowed.' })
-            : await runTool(tc.function.name, args);
-          if (out.file) files.push(out.file);
+            : await runTool(tc.function.name, args, { scope: factScope });
+          if (out.file) files.push({ ...out.file, checkText: [args.filename, args.title, args.text, args.content].filter(Boolean).join('\n') });
           note = out.note;
         } catch (e) { note = `Failed: ${e.message}`; }
         log('tool', tc.function.name, note.startsWith('Failed') ? 'failed' : 'ok');
@@ -199,7 +209,7 @@ async function ownerTool(name, args, ctx) {
       case 'resume': state.paused = false; state.pausedAt = Date.now(); save(); return { note: 'Resumed.' };
       case 'allow': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.allowed[num] = { name: named?.[0] || '', since: new Date().toISOString() }; save(); return { note: `+${num} can now use the assistant.` };
-      case 'remove': markDeleted(state, 'allowed', num); markDeleted(state, 'owner', num); delete state.allowed[num]; state.owners = (state.owners || []).filter(o => o !== num); history.delete(num); save(); return { note: `+${num} removed.` };
+      case 'remove': markDeleted(state, 'allowed', num); markDeleted(state, 'owner', num); delete state.allowed[num]; state.owners = (state.owners || []).filter(o => o !== num); history.delete(num); clearFacts(num); save(); return { note: `+${num} removed.` };
       case 'make_owner': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.owners = [...new Set([...(state.owners || []), num])]; state.ownersT = { ...(state.ownersT || {}), [num]: Date.now() }; save(); return { note: `+${num} is now an owner.` };
     }
@@ -244,12 +254,24 @@ async function ownerTool(name, args, ctx) {
   }
   if (name === 'schedule_message') {
     const raw = String(args.to || '').trim();
-    const contact = Object.entries(state.contacts || {}).find(([n]) => n.toLowerCase() === raw.toLowerCase())
-      || Object.entries(state.allowed || {}).map(([num, v]) => [v.name, num]).find(([n]) => n && n.toLowerCase() === raw.toLowerCase());
+    const selfIds = live?.selfIds?.() || [];
+    const isMeKeyword = /^(self|me|#me)$/i.test(raw);
+    const contact = isMeKeyword ? null : (
+      Object.entries(state.contacts || {}).find(([n]) => n.toLowerCase() === raw.toLowerCase())
+      || Object.entries(state.allowed || {}).map(([num, v]) => [v.name, num]).find(([n]) => n && n.toLowerCase() === raw.toLowerCase())
+    );
     const num = contact ? digits(contact[1]) : digits(raw);
-    const to = raw.toLowerCase() === 'this_chat' ? ctx.chatId : (num.length >= 8 ? num + '@s.whatsapp.net' : null);
+    const to = isMeKeyword ? (live?.selfJid?.() || 'self')
+      : raw.toLowerCase() === 'this_chat' ? ctx.chatId
+      : (num.length >= 8 ? num + '@s.whatsapp.net' : null);
     if (!to) return { note: `I don't have a number for "${raw}". Ask the owner for it, then save_contact.` };
-    const toLabel = to === ctx.chatId ? 'this chat' : contact ? `${contact[0]} (+${num})` : '+' + num;
+    const toLabel = isSelfTarget(to, selfIds) ? '#me' : to === ctx.chatId ? 'this chat' : contact ? `${contact[0]} (+${num})` : '+' + num;
+    const guard = guardOutgoingSend({ to, text: args.text, selfIds });
+    if (guard.blocked) {
+      log('blocked scheduled log/report send');
+      await live?.toSelf(`Safeguard: auto-blocked scheduling a log/report/activity message to ${toLabel}.`);
+      return { note: `Blocked: ${guard.reason}. Notified the owner instead.` };
+    }
     const id = addJob(state, { type: 'message', at, to, toLabel, text: String(args.text), status: 'awaiting' }, INSTANCE);
     state.pending[id] = { type: 'send', jobId: id, at: Date.now() }; save();
     await live?.toSelf(`*Scheduled message #${id}*\nTo ${toLabel} at ${fmt(at)}:\n“${args.text}”\n\nReply *y${id}* to confirm or *n${id}* to cancel.`);
@@ -262,18 +284,21 @@ async function ownerTool(name, args, ctx) {
 setInterval(async () => {
   if (!live || !live.selfJid()) return;             // not connected yet
   const selfChat = live.selfJid();
-  const { fire, skipped } = takeDue(state, Date.now(), j => mine(j.id),
-    j => sawSend(j.type === 'reminder' ? selfChat : j.to, j.type === 'reminder' ? `Reminder: ${j.text}` : j.text, j.at - 60_000), STANDBY_DELAY * 4);
-  if (!fire.length && !skipped.length) return;
+  const selfIds = live.selfIds?.() || [selfChat];
+  const { fire, skipped, blocked } = takeDue(state, Date.now(), j => mine(j.id),
+    j => sawSend(j.type === 'reminder' || isSelfTarget(j.to, selfIds) ? selfChat : j.to, j.type === 'reminder' ? `Reminder: ${j.text}` : j.text, j.at - 60_000), STANDBY_DELAY * 4, selfIds);
+  if (!fire.length && !skipped.length && !blocked.length) return;
   save();
   for (const j of fire) {
     try {
       if (j.type === 'reminder') await live.toSelf(`Reminder: ${j.text}`);
+      else if (j.to === 'self') await live.send(selfChat, j.text);
       else await live.send(j.to, j.text);
       log('job fired', j.type, j.id);
     } catch (e) { log('job failed', j.id, e.message); }
   }
   for (const j of skipped) await live.toSelf(`Skipped scheduled message #${j.id} to ${j.toLabel}: it was due ${fmt(j.at)} while I was offline.`).catch(() => {});
+  for (const j of blocked) await live.toSelf(`Safeguard: auto-blocked scheduled message #${j.id} to ${j.toLabel || targetLabel(j.to)} because logs, reports, and assistant activity info can only be sent to #me.`).catch(() => {});
 }, 20_000);
 
 // ---- queued code changes (made while the laptop was away) are done by the primary ----
@@ -350,16 +375,39 @@ async function start() {
   sock.ev.on('creds.update', saveCreds);
 
   const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
-  const send = async (jid, text, quoted) => {
+  const ownSelfIds = () => [sock.user?.id, sock.user?.lid].filter(Boolean);
+  const sendRaw = async (jid, text, quoted) => {
     const m = await sock.sendMessage(jid, { text: String(text) + BOT_MARK }, quoted ? { quoted } : undefined);
     if (m?.key?.id) {
       sentIds.add(m.key.id);
       recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
     }
   };
+  // Notifications go to the linked account's own chat and to every extra owner number.
+  const toSelf = async (text) => {
+    if (!selfJid()) return;
+    await sendRaw(selfJid(), text);
+    for (const o of state.owners || []) await sendRaw(o + '@s.whatsapp.net', text).catch(() => {});
+  };
+  const send = async (jid, text, quoted) => {
+    const guard = guardOutgoingSend({ to: jid, text, selfIds: ownSelfIds() });
+    if (guard.blocked) {
+      log('blocked log/report send');
+      await toSelf(`Safeguard: auto-blocked sending a log/report/activity message to ${targetLabel(jid)}.`).catch(() => {});
+      return;
+    }
+    await sendRaw(jid, text, quoted);
+  };
   const deliver = async (jid, res, quoted) => {
     if (res.reaction && quoted?.key) await react(jid, quoted.key, res.reaction).catch(() => {});
     for (const f of res.files || []) {
+      const fileText = f.checkText || (f.kind === 'document' && f.mimetype !== 'application/pdf' && Buffer.isBuffer(f.buffer) ? f.buffer.toString('utf8') : '');
+      const guard = guardOutgoingSend({ to: jid, text: fileText, fileName: f.fileName, selfIds: ownSelfIds() });
+      if (guard.blocked) {
+        log('blocked log/report file send');
+        await toSelf(`Safeguard: auto-blocked sending a log/report file (${f.fileName || 'file'}) to ${targetLabel(jid)}.`).catch(() => {});
+        continue;
+      }
       const content = f.kind === 'image' ? { image: f.buffer, mimetype: f.mimetype } : { document: f.buffer, mimetype: f.mimetype, fileName: f.fileName };
       const m = await sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
       if (m?.key?.id) {
@@ -373,12 +421,6 @@ async function start() {
     const m = await sock.sendMessage(jid, { react: { text: emoji, key } });
     if (m?.key?.id) sentIds.add(m.key.id);
   };
-  // Notifications go to the linked account's own chat and to every extra owner number.
-  const toSelf = async (text) => {
-    if (!selfJid()) return;
-    await send(selfJid(), text);
-    for (const o of state.owners || []) await send(o + '@s.whatsapp.net', text).catch(() => {});
-  };
   async function handleApproval(id, yes) {
             const p = state.pending[id];
             if (!p) { if (mine(id)) await toSelf(`Nothing waiting with #${id}.`); return; }
@@ -386,6 +428,14 @@ async function start() {
             if (p.type === 'send') {
               const job = (state.jobs || []).find(j => j.id === p.jobId);
               if (!yes || !job) { markDeleted(state, 'job', p.jobId); state.jobs = (state.jobs || []).filter(j => j.id !== p.jobId); save(); await toSelf(`Cancelled #${id}.`); return; }
+              const guard = guardOutgoingSend({ to: job.to, text: job.text, selfIds: ownSelfIds() });
+              if (guard.blocked) {
+                markDeleted(state, 'job', p.jobId);
+                state.jobs = (state.jobs || []).filter(j => j.id !== p.jobId);
+                save();
+                await toSelf(`Safeguard: auto-blocked #${id} to ${job.toLabel || targetLabel(job.to)} because ${guard.reason}.`);
+                return;
+              }
               job.status = 'active'; save(); await toSelf(`Confirmed. #${id} goes to ${job.toLabel} at ${fmt(job.at)}.`); return;
             }
             if (p.type === 'dev') {
@@ -402,10 +452,10 @@ async function start() {
             await toSelf(`${p.name} (+${p.number}) approved. Answering them now.`);
             const orig = pendingMsgs.get(id); pendingMsgs.delete(id);
             const att = orig ? await readAttachment(orig).catch(() => null) : null;
-            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number) }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number), senderName: p.name }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
             await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/darsh ' + p.question } });
               }
-  live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid };
+  live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid, selfIds: ownSelfIds };
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
     if (qr) {
@@ -487,7 +537,7 @@ async function start() {
             }
             case 'allow': if (d.number) { state.allowed[d.number] = { name: '', since: new Date().toISOString() }; save(); }
               await send(chatId, `${d.number ? '+' + d.number + ' added.' : 'Give a number: /darsh allow +91…'}`, msg); break;
-            case 'revoke': delete state.allowed[d.number]; history.delete(d.number); save();
+            case 'revoke': delete state.allowed[d.number]; history.delete(d.number); clearFacts(d.number); save();
               await send(chatId, `+${d.number} removed.`, msg); break;
             case 'dev': {
               if (!d.instruction) { await send(chatId, 'Say what to change: /darsh dev <change>', msg); break; }
@@ -519,7 +569,8 @@ async function start() {
                   stanzaId: ci.stanzaId,
                   key: { remoteJid: chatId, id: ci.stanzaId, fromMe: qp ? ownNums.includes(digits(qp)) : false, ...(isGroup && qp ? { participant: qp } : {}) },
                 } : null;
-                const res = await ask(who, d.question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+                const speaker = d.owner ? 'Darsh' : (state.allowed[m.senderNumber]?.name || m.senderName || '');
+                const res = await ask(who, d.question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
                 await deliver(chatId, res, msg);
               } finally {
                 await sock.sendPresenceUpdate('paused', chatId).catch(() => {});
