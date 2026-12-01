@@ -144,7 +144,7 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 - Someone's **first** `/darsh` sends owners a request. Reply `y<id>` in your own chat, or `/darsh approve <id>` from any owner number.
 - Approved people can use `/darsh` freely after that. They never get owner powers.
 - Reminders, scheduled messages, access changes and code changes are **owner only**. Scheduled messages never send without approval; ones missed while offline are skipped, not sent late.
-- **Code changes always use a strong model** (Opus first) and never the free fallback. Every change is checked, tested, committed to a local git history and rolled back automatically if anything fails.
+- **Code changes apply on their own**, using a strong model only (Opus first, never the free fallback). Every change is checked and tested first, committed to a local git history, and rolled back automatically if anything fails. Say "undo the last change" to revert.
 </details>
 
 <details>
@@ -159,6 +159,18 @@ Edit the file any time; it is re-read on every message.
 > [!WARNING]
 > Ping uses an unofficial WhatsApp connection (Baileys). WhatsApp can ban numbers for
 > automation. The approval step keeps Ping quiet, but the risk is not zero.
+
+<details>
+<summary><b>Two machines, one assistant</b></summary>
+
+Ping can run on a laptop and an always-on tablet at the same time, both linked to the same WhatsApp.
+
+- The **laptop** (primary) answers at once whenever it is awake.
+- The **tablet** (standby) waits about 30 seconds. Every reply appears on both linked devices, so it can see whether the laptop already answered. It only steps in if not. This works even on networks that block Tailscale.
+- Scheduled items are fired by the machine that created them; the other fires them two minutes later only if it never saw them go out.
+- A **sync job** (`ping/sync.mjs`, every two minutes on the laptop) merges approvals, people, contacts and schedules both ways, and moves self-edits between the machines. Tests run before any code is deployed. When the tablet comes back online, it catches up on the next run.
+- Deletions are kept as small markers, so a removal on one machine is never undone by the other.
+</details>
 
 ---
 

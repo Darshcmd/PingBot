@@ -15,3 +15,6 @@ ping/auth/
 ping/state.json
 ping/node_modules/
 ping/link-whatsapp.png
+ping/ping.env
+ping/sync.local.json
+ping/*.env

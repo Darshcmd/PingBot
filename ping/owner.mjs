@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { newId, markDeleted } from './sync-state.mjs';
 
 export const OWNER_TOOL_SPECS = [
   { type: 'function', function: {
@@ -20,7 +21,7 @@ export const OWNER_TOOL_SPECS = [
       name: 'save_contact', description: 'Save a name and phone number so messages can be scheduled by name.',
       parameters: { type: 'object', properties: { name: { type: 'string' }, number: { type: 'string', description: 'Phone number with country code' } }, required: ['name', 'number'] } } },
   { type: 'function', function: {
-      name: 'edit_own_code', description: "Change this assistant's own behaviour or code (owner request). Prepares a change and asks the owner to approve it.",
+      name: 'edit_own_code', description: "Change this assistant's own behaviour or code (owner request). The change is tested and applied automatically; it rolls back if tests fail.",
       parameters: { type: 'object', properties: { instruction: { type: 'string', description: 'What to change, in plain words' } }, required: ['instruction'] } } },
   { type: 'function', function: {
       name: 'decide_request', description: 'Approve or decline a waiting item by its number (access request, scheduled message or code change).',
@@ -30,6 +31,8 @@ export const OWNER_TOOL_SPECS = [
       parameters: { type: 'object', properties: {
         action: { type: 'string', enum: ['allow', 'remove', 'list', 'pause', 'resume', 'make_owner'] },
         who: { type: 'string', description: 'Phone number with country code or saved name (for allow/remove/make_owner)' } }, required: ['action'] } } },
+  { type: 'function', function: {
+      name: 'undo_last_change', description: 'Undo the most recent change the assistant made to its own code.', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: {
       name: 'list_waiting', description: 'List items waiting for the owner to approve.', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: {
@@ -58,10 +61,10 @@ export function parseWhen(when, now = Date.now()) {
   return t;
 }
 
-export function addJob(state, job) {
+export function addJob(state, job, instance = 1) {
   state.jobs ||= [];
-  const id = state.nextId++;
-  state.jobs.push({ id, ...job });
+  const id = newId(state, instance);
+  state.jobs.push({ id, created: Date.now(), ...job });
   return id;
 }
 
@@ -71,14 +74,23 @@ export function describeJobs(state) {
   return js.map(j => `#${j.id} ${fmt(j.at)} · ${j.type === 'reminder' ? 'remind you' : 'to ' + j.toLabel}: ${j.text}${j.status === 'awaiting' ? ' (waiting for your y)' : ''}`).join('\n');
 }
 
-/** Jobs to fire now; marks them done. Messages more than 30 min late are skipped, not sent. */
-export function takeDue(state, now = Date.now()) {
+/**
+ * Jobs to fire now; marks them done. Messages more than 30 min late are skipped, not sent.
+ * Two machines: a job is fired at once by the machine that created it (isMine); the other one
+ * waits `graceMs` and fires only if it never saw the first one send it (wasSent).
+ */
+export function takeDue(state, now = Date.now(), isMine = () => true, wasSent = () => false, graceMs = 120_000) {
   const fire = [], skipped = [];
   for (const j of state.jobs || []) {
     if (j.status !== 'active' || j.at > now) continue;
+    if (!isMine(j)) {
+      if (wasSent(j)) { j.status = 'done'; continue; }          // the other machine handled it
+      if (now - j.at < graceMs) continue;                       // give it time
+    }
     j.status = 'done';
     if (j.type === 'message' && now - j.at > 30 * 60_000) skipped.push(j); else fire.push(j);
   }
+  for (const j of state.jobs || []) if (j.status === 'done' && now - j.at >= 86_400_000) markDeleted(state, 'job', j.id);
   state.jobs = (state.jobs || []).filter(j => j.status !== 'done' || now - j.at < 86_400_000);
   return { fire, skipped };
 }
@@ -125,6 +137,16 @@ export function applyDev(dir, change, node = process.execPath) {
   }
   git(dir, 'add', '-A'); git(dir, 'commit', '-qm', `dev: ${change.summary}`.slice(0, 120));
   return { ok: true, detail: git(dir, 'log', '--oneline', '-1').trim() };
+}
+
+/** Revert the latest self-edit (only commits made by self-editing). */
+export function undoLastDev(dir, node = process.execPath) {
+  const last = git(dir, 'log', '-1', '--format=%s').trim();
+  if (!last.startsWith('dev:')) return { ok: false, detail: 'the last change was not one I made' };
+  git(dir, 'revert', '--no-edit', 'HEAD');
+  try { execFileSync(node, ['--test', 'test.mjs'], { cwd: dir, stdio: 'pipe', timeout: 120_000 }); }
+  catch { git(dir, 'reset', '--hard', 'HEAD~1'); return { ok: false, detail: 'tests failed after undo, kept the change' }; }
+  return { ok: true, detail: `undid "${last.slice(5, 80)}"` };
 }
 
 export function diffStat(dir, change) {

@@ -71,3 +71,26 @@ test('self-edit only touches its own files', () => {
   assert.throws(() => parseDevReply('{"summary":"x","files":[{"path":"auth/creds.json","content":"x"}]}'), /refused/);
   assert.equal(parseDevReply('Here:\n{"summary":"ok","files":[{"path":"personality.md","content":"hi"}]}').files[0].path, 'personality.md');
 });
+
+import { merge, markDeleted, newId } from './sync-state.mjs';
+test('state merge between Mac and tablet', () => {
+  const mac = { allowed: { '911': { name: 'A', since: 1000 } }, owners: ['919'], ownersT: { '919': 1 }, contacts: { Rahul: '912' }, contactsT: { Rahul: 50 },
+    pending: { 11: { at: 10 } }, jobs: [{ id: 21, status: 'active', created: 5 }], nextId: 3 };
+  const tab = { allowed: { '913': { name: 'B', since: 2000 } }, owners: [], pending: {}, jobs: [{ id: 21, status: 'done', created: 5 }, { id: 12, status: 'active', created: 7 }], nextId: 2 };
+  markDeleted(tab, 'pending', 11);                 // tablet resolved #11
+  const m = merge(mac, tab);
+  assert.deepEqual(Object.keys(m.allowed).sort(), ['911', '913']);
+  assert.equal(m.pending[11], undefined);           // deletion wins
+  assert.equal(m.jobs.find(j => j.id === 21).status, 'done');   // furthest-along status wins: never fires twice
+  assert.equal(m.jobs.length, 2);
+  assert.deepEqual(m.owners, ['919']);
+  assert.equal(m.contacts.Rahul, '912');
+  assert.equal(m.nextId, 3);
+  const again = { ...m, allowed: { ...m.allowed, '911': { name: 'A', since: 1000 } } };
+  markDeleted(again, 'allowed', '911');
+  assert.equal(merge(again, mac).allowed['911'], undefined);    // a later removal is not undone by the other side
+  const s = { nextId: 7 }; assert.equal(newId(s, 2), 72); assert.equal(newId(s, 1), 81);
+  // entries without timestamps (older state files) must survive a merge
+  const old = merge({ owners: ['915'], contacts: { Mom: '916' } }, {});
+  assert.deepEqual(old.owners, ['915']); assert.equal(old.contacts.Mom, '916');
+});
