@@ -195,7 +195,7 @@ export function takeDue(state, now = Date.now(), isMine = () => true, wasSent = 
 export { fmt };
 
 // ---------------- self-editing ----------------
-export const EDITABLE = ['ping.mjs', 'rules.mjs', 'tools.mjs', 'owner.mjs', 'personality.md', 'test.mjs'];
+export const EDITABLE = ['ping.mjs', 'rules.mjs', 'tools.mjs', 'owner.mjs', 'web.mjs', 'personality.md', 'test.mjs'];
 
 export function devMessages(dir, instruction) {
   const files = EDITABLE.map(f => `=== FILE: ${f} ===\n${fs.readFileSync(path.join(dir, f), 'utf8')}`).join('\n\n');
