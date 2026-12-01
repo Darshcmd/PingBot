@@ -1,7 +1,7 @@
 // Ping: WhatsApp assistant on the owner's number (Baileys = WhatsApp "Linked device").
 // Privacy: every message goes through rules.decide() first; anything not starting with /darsh
 // is dropped there: never logged, stored or sent to an AI.
-import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, jidNormalizedUser, downloadMediaMessage } from 'baileys';
+import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage } from 'baileys';
 import { TOOL_SPECS, runTool } from './tools.mjs';
 import pino from 'pino';
 import QRCode from 'qrcode';
@@ -33,6 +33,7 @@ const rate = new Map();                     // number -> [timestamps]
 const sentIds = new Set();                  // our own outgoing messages, to avoid loops
 const pendingMsgs = new Map();              // request id -> original /darsh message (RAM only, for its attachment)
 const pendingDev = new Map();               // request id -> proposed code change (RAM only)
+let retries = 0;                            // reconnect backoff counter
 let live = null;                            // { send, toSelf } for the current connection
 
 const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a tool runs, reply with at most one short line, or nothing.`;
@@ -163,7 +164,9 @@ function underRate(number) {
 
 async function start() {
   const { state: auth, saveCreds } = await useMultiFileAuthState(path.join(DIR, 'auth'));
-  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+  // Read the live WhatsApp Web version (Baileys' bundled list goes stale and WhatsApp then rejects it with 405).
+  const { version } = await fetchLatestWaWebVersion().catch(() => fetchLatestBaileysVersion()).catch(() => ({ version: undefined }));
+  log('using WhatsApp Web version', (version || []).join('.'));
   const sock = makeWASocket({
     auth, version, browser: Browsers.macOS('Ping'),
     logger: pino({ level: 'silent' }), markOnlineOnConnect: false, syncFullHistory: false,
@@ -195,6 +198,7 @@ async function start() {
       if (process.env.PING_OPEN_QR !== '0') execFile('open', [png]);
     }
     if (connection === 'open') {
+      retries = 0;
       fs.rmSync(path.join(DIR, 'link-whatsapp.png'), { force: true });
       log('connected as', digits(sock.user.id).slice(0, 4) + '…');
     }
@@ -203,7 +207,9 @@ async function start() {
       if (code === DisconnectReason.loggedOut) {
         log('logged out from the phone: delete ping/auth and relink'); process.exit(2);
       }
-      log('connection closed (code', code, '): reconnecting'); setTimeout(start, 5000);
+      retries++;
+      const wait = Math.min(5000 * 2 ** Math.min(retries - 1, 6), 300_000);   // 5s, 10s, 20s … up to 5 min
+      log('connection closed (code', code, '): reconnecting in', Math.round(wait / 1000), 's'); setTimeout(start, wait);
     }
   });
 
