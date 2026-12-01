@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { newId, markDeleted } from './sync-state.mjs';
+import { digits } from './rules.mjs';
 
 export const OWNER_TOOL_SPECS = [
   { type: 'function', function: {
@@ -15,7 +16,7 @@ export const OWNER_TOOL_SPECS = [
       name: 'schedule_message', description: 'Send a WhatsApp message from the owner at a later time. The owner must confirm it first.',
       parameters: { type: 'object', properties: {
         when: { type: 'string', description: 'Exact local date-time, ISO 8601 with offset' },
-        to: { type: 'string', description: '"this_chat" for the chat the owner is typing in, a saved contact name, or a phone number with country code' },
+        to: { type: 'string', description: '"#me" for the owner\'s own chat, "this_chat" for the chat the owner is typing in, a saved contact name, or a phone number with country code. Logs, reports, and assistant activity info can only go to #me.' },
         text: { type: 'string', description: 'The exact message to send' } }, required: ['when', 'to', 'text'] } } },
   { type: 'function', function: {
       name: 'save_contact', description: 'Save a name and phone number so messages can be scheduled by name.',
@@ -27,9 +28,9 @@ export const OWNER_TOOL_SPECS = [
       name: 'decide_request', description: 'Approve or decline a waiting item by its number (access request, scheduled message or code change).',
       parameters: { type: 'object', properties: { id: { type: 'number' }, approve: { type: 'boolean' } }, required: ['id', 'approve'] } } },
   { type: 'function', function: {
-      name: 'manage_access', description: 'Allow or remove a person, list who can use the assistant, or pause/resume it for others.',
+      name: 'manage_access', description: 'Allow or remove a person, list who can use the assistant, or pause/resume it for others. bypass lets an approved person talk to the assistant in their own chat without /darsh (no owner powers). Prefer bypass over make_owner when the owner just wants someone to skip /darsh.',
       parameters: { type: 'object', properties: {
-        action: { type: 'string', enum: ['allow', 'remove', 'list', 'pause', 'resume', 'make_owner'] },
+        action: { type: 'string', enum: ['allow', 'remove', 'list', 'pause', 'resume', 'make_owner', 'bypass'] },
         who: { type: 'string', description: 'Phone number with country code or saved name (for allow/remove/make_owner)' } }, required: ['action'] } } },
   { type: 'function', function: {
       name: 'undo_last_change', description: 'Undo the most recent change the assistant made to its own code.', parameters: { type: 'object', properties: {} } } },
@@ -40,17 +41,109 @@ export const OWNER_TOOL_SPECS = [
   { type: 'function', function: {
       name: 'cancel_scheduled', description: 'Cancel a reminder or scheduled message by its number.',
       parameters: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] } } },
+  { type: 'function', function: {
+      name: 'react_message', description: 'Add an emoji reaction to a specific message in the current chat (or "" to remove). Use when the owner asks to react to a message.',
+      parameters: { type: 'object', properties: {
+        emoji: { type: 'string', description: 'Single emoji to react with, e.g. "👍", or "" to remove a reaction' },
+        target: { type: 'string', description: 'Which message: "quoted" (if owner replied to a message), "current" (this /darsh message), "last" (most recent message), "me" (owner\'s last message), "assistant" (your last message), or sender name/number' } }, required: ['emoji'] } } },
 ];
 
 export const OWNER_NOTE = () => `\n\nOwner mode. Current local time: ${new Date().toString()}. ` +
   `For reminders, alarms or "message X at <time>", call schedule_reminder or schedule_message with an exact ISO time. ` +
   `You cannot ring the phone or make calls; a reminder message is the alarm. ` +
   `To message someone by name they must be saved (save_contact); if the name is unknown, ask for their number. ` +
+  `Never send or schedule logs, reports, or assistant activity info to any number or chat other than #me (the owner's own chat). ` +
+  `Use react_message when the owner asks to react to a specific or earlier message (or to remove a reaction). After using react_message, reply with nothing or a one-line confirmation. ` +
   `You CAN change your own code and behaviour: when the owner asks for that, call edit_own_code. ` +
   `The owner only knows the /darsh trigger: understand plain requests like "approve 12", "who can use you", "pause", "add Rahul". ` +
   `If they just say /darsh or ask what you can do, list your abilities in a few short lines. Keep confirmations to one line.`;
 
 const fmt = (ms) => new Date(ms).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+const LOG_HEADER_RE = /^\s*(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+\S+|\[(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|LOG|AUDIT)\]|at\s+\S+\s+\((?:file:\/\/|\/|[^)]+\.m?js:\d+)|\*?(?:log|logs|report|reports|activity|audit)\*?\s*:|\*(?:Scheduled message|Request)\s+#\d+\*|Skipped scheduled message #\d+|Allowed:|Can use the assistant:|Changed:|Change #\d+ (?:applied|failed)|Change not applied|Making queued change #\d+)/im;
+const LOG_PHRASE_RE = /\b(?:(?:activity|assistant|bot|system|server|app|application|error|debug|audit|access|chat|message|session|sync|gateway|console|process|runtime)\s+(?:logs?|reports?|activity|summary|summaries|history|metrics|stats|status|trace|dump)|(?:daily|weekly|hourly|status|usage|diagnostic|health|incident|security|delivery)\s+reports?|log\s+file|logfile|log\s+output|log\s+entries?|recent\s+logs?|error\s+logs?|assistant(?:'s)?\s+(?:activity|activities|logs?|reports?|status|usage|stats|metrics|history|errors?|queue|jobs?|state)|pending\s+requests?|waiting\s+for\s+approval|allowed\s+users?|can\s+use\s+the\s+assistant|scheduled\s+(?:jobs?|messages?|reminders?)\s+list|dev\s+queue|queued\s+change|self[- ]?edit)\b/i;
+const ACTIVITY_COUNT_RE = /\b\d+\s+(?:messages?|requests?|reminders?|jobs?)\s+(?:handled|answered|replied|sent|received|processed|fired|skipped|blocked)\b/i;
+const REPORT_INTRO_RE = /\bhere(?:'s| is)\s+(?:the|a|your|my)\s+(?:log|logs|report|activity(?:\s+(?:info|report|summary|log))?|status\s+(?:report|update))\b/i;
+const INTERNAL_FILE_RE = /\b(?:state\.json|sent-ids\.json|knowledge\.json|auth\/creds\.json|ping\.mjs|owner\.mjs|rules\.mjs|tools\.mjs|sync-state\.mjs)\b/i;
+const LOG_FILENAME_RE = /(?:\.(?:log|logs)$|(?:^|[-_. ])(?:activity|assistant|bot|system|error|debug|audit|status|usage|sync)[-_.]?(?:log|logs|report|reports|activity|summary)(?:\.|$))/i;
+
+/** True when `to` refers to the owner's own #me account rather than a contact or group. */
+export function isSelfTarget(to, selfIds = []) {
+  const raw = String(to || '').trim();
+  if (!raw) return false;
+  if (/^(self|me|#me)$/i.test(raw)) return true;
+  if (raw.endsWith('@g.us')) return false;
+  const d = digits(raw);
+  if (!d) return false;
+  const own = (Array.isArray(selfIds) ? selfIds : [selfIds]).map(digits).filter(Boolean);
+  return own.includes(d);
+}
+
+/** True when text or filename looks like a log, report, or assistant activity info. */
+export function isLogOrReport(text, fileName = '') {
+  const f = String(fileName || '').trim();
+  if (f && LOG_FILENAME_RE.test(f)) return true;
+  const s = String(text || '');
+  if (!s.trim()) return false;
+  return LOG_HEADER_RE.test(s) || LOG_PHRASE_RE.test(s) || ACTIVITY_COUNT_RE.test(s) || REPORT_INTRO_RE.test(s) || INTERNAL_FILE_RE.test(s);
+}
+
+/** Safeguard: prevent sending logs, reports, or assistant activity info to anyone except #me. */
+export function guardOutgoingSend({ to, text, fileName = '', selfIds = [] } = {}) {
+  if (isSelfTarget(to, selfIds)) return { allowed: true, blocked: false };
+  if (isLogOrReport(text, fileName)) {
+    return { allowed: false, blocked: true, reason: 'logs, reports, and assistant activity info can only be sent to #me' };
+  }
+  return { allowed: true, blocked: false };
+}
+
+/** Pick the target WAMessageKey to react to from recent chat entries (no message text is stored). */
+export function findReactionTarget(recent = [], { target, currentMsgId, currentKey, quoted, contacts = {}, allowed = {} } = {}) {
+  const t = String(target || '').trim();
+  if (/^(the\s+)?current(\s+message)?$/i.test(t)) {
+    return recent.find(e => e?.key?.id === currentMsgId)?.key || currentKey || null;
+  }
+  const list = recent.filter(e => e?.key?.id && e.key.id !== currentMsgId);
+  const findById = (id) => list.find(e => e.key.id === id)?.key || null;
+
+  if (!t || /^(the\s+)?(quoted|this|that|replied|reply)(\s+message)?$/i.test(t)) {
+    if (quoted?.stanzaId) return findById(quoted.stanzaId) || quoted.key;
+    if (!t) return list.at(-1)?.key || null;
+    return null;
+  }
+  if (/^(the\s+)?(last|latest|recent|previous|above)(\s+message)?$/i.test(t)) return list.at(-1)?.key || null;
+  if (/^(the\s+)?(me|my|mine|self|owner)(['’]s)?(\s+(last\s+)?message)?$/i.test(t)) {
+    return [...list].reverse().find(e => e.fromMe && !e.isAssistant)?.key || null;
+  }
+  if (/^(you|your|assistant|bot)(['’]s)?(\s+(last\s+)?message)?$/i.test(t)) {
+    return [...list].reverse().find(e => e.isAssistant)?.key || null;
+  }
+
+  const q = t
+    .replace(/^(the\s+)?((last|latest|recent)\s+)?(message\s+)?from\s+/i, '')
+    .replace(/['’]s(\s+(last\s+)?message)?$/i, '')
+    .replace(/\s+(last\s+)?message$/i, '')
+    .trim()
+    .toLowerCase();
+  if (!q) return list.at(-1)?.key || null;
+  const knownNums = new Set();
+  for (const [name, num] of Object.entries(contacts)) {
+    const d = String(num).replace(/\D/g, '');
+    if (d && (name.toLowerCase() === q || name.toLowerCase().includes(q))) knownNums.add(d);
+  }
+  for (const [num, v] of Object.entries(allowed)) {
+    const d = String(num).replace(/\D/g, '');
+    if (d && v?.name && (v.name.toLowerCase() === q || v.name.toLowerCase().includes(q))) knownNums.add(d);
+  }
+  const qDigits = q.replace(/\D/g, '');
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i];
+    if (e.senderNumber && knownNums.has(e.senderNumber)) return e.key;
+    if (qDigits.length >= 6 && e.senderNumber && e.senderNumber.endsWith(qDigits)) return e.key;
+    if (e.senderName && e.senderName.toLowerCase().includes(q)) return e.key;
+  }
+  return null;
+}
 
 /** Validate a time string; returns ms or throws a short reason. */
 export function parseWhen(when, now = Date.now()) {
@@ -79,8 +172,8 @@ export function describeJobs(state) {
  * Two machines: a job is fired at once by the machine that created it (isMine); the other one
  * waits `graceMs` and fires only if it never saw the first one send it (wasSent).
  */
-export function takeDue(state, now = Date.now(), isMine = () => true, wasSent = () => false, graceMs = 120_000) {
-  const fire = [], skipped = [];
+export function takeDue(state, now = Date.now(), isMine = () => true, wasSent = () => false, graceMs = 120_000, selfIds = []) {
+  const fire = [], skipped = [], blocked = [];
   for (const j of state.jobs || []) {
     if (j.status !== 'active' || j.at > now) continue;
     if (!isMine(j)) {
@@ -88,11 +181,15 @@ export function takeDue(state, now = Date.now(), isMine = () => true, wasSent = 
       if (now - j.at < graceMs) continue;                       // give it time
     }
     j.status = 'done';
-    if (j.type === 'message' && now - j.at > 30 * 60_000) skipped.push(j); else fire.push(j);
+    if (j.type === 'message' && guardOutgoingSend({ to: j.to, text: j.text, selfIds }).blocked) {
+      j.blocked = true;
+      blocked.push(j);
+    } else if (j.type === 'message' && now - j.at > 30 * 60_000) skipped.push(j);
+    else fire.push(j);
   }
   for (const j of state.jobs || []) if (j.status === 'done' && now - j.at >= 86_400_000) markDeleted(state, 'job', j.id);
   state.jobs = (state.jobs || []).filter(j => j.status !== 'done' || now - j.at < 86_400_000);
-  return { fire, skipped };
+  return { fire, skipped, blocked };
 }
 
 export { fmt };

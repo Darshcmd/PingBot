@@ -210,6 +210,8 @@ async function ownerTool(name, args, ctx) {
       case 'allow': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.allowed[num] = { name: named?.[0] || '', since: new Date().toISOString() }; save(); return { note: `+${num} can now use the assistant.` };
       case 'remove': markDeleted(state, 'allowed', num); markDeleted(state, 'owner', num); delete state.allowed[num]; state.owners = (state.owners || []).filter(o => o !== num); history.delete(num); clearFacts(num); save(); return { note: `+${num} removed.` };
+      case 'bypass': if (num.length < 8) return { note: 'Need a number with country code.' };
+        state.allowed[num] = { ...(state.allowed[num] || {}), name: state.allowed[num]?.name || named?.[0] || '', since: new Date().toISOString(), bypass: true }; save(); return { note: `+${num} can now talk to the assistant without /darsh.` };
       case 'make_owner': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.owners = [...new Set([...(state.owners || []), num])]; state.ownersT = { ...(state.ownersT || {}), [num]: Date.now() }; save(); return { note: `+${num} is now an owner.` };
     }

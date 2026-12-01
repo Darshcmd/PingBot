@@ -69,6 +69,9 @@ export function decide(m, state) {
   // Owner's private chats with the assistant ("Message yourself", or an owner number's DM): everything is for it.
   const ownerChat = isOwner && !String(m.chatId || '').endsWith('@g.us') && (m.inSelfChat || !m.fromMe);
   if (body === null && ownerChat && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
+  // "Bypass" people: in their own chat with the assistant, no trigger needed. No owner powers.
+  const n0 = digits(m.senderNumber);
+  if (body === null && !isOwner && !m.fromMe && state.allowed?.[n0]?.bypass && !String(m.chatId || '').endsWith('@g.us') && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null && m.replyToBot && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null) return { kind: 'ignore' };               // privacy: never look further
 
