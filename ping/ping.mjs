@@ -49,17 +49,18 @@ const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF document
 
 // Call the primary gateway; if it's unreachable (Mac asleep / offline), use the fallback.
 let primaryDownUntil = 0;
-async function chat(body, timeoutMs) {
+async function chat(body, timeoutMs, opts = {}) {
   const tryOne = async (url, key, model, t) => {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({ ...body, model }), signal: AbortSignal.timeout(t) });
     return { r, j: await r.json().catch(() => ({})) };
   };
-  if (!FALLBACK || Date.now() > primaryDownUntil) {
+  if (!FALLBACK || opts.primaryOnly || Date.now() > primaryDownUntil) {
     try {
       const out = await tryOne(GATEWAY, GATEWAY_KEY, body.model, FALLBACK ? Math.min(timeoutMs, 120_000) : timeoutMs);
       if (out.r.status < 500 || !FALLBACK) return { ...out, via: 'primary' };
-    } catch (e) { if (!FALLBACK) throw e; }
+    } catch (e) { if (!FALLBACK || opts.primaryOnly) throw opts.primaryOnly ? new Error('code changes need the strong model on the Mac, and the Mac is not reachable right now') : e; }
+    if (opts.primaryOnly) throw new Error('code changes need the strong model on the Mac, and it did not answer');
     primaryDownUntil = Date.now() + 120_000;           // don't retry the primary for 2 minutes
     log('primary gateway unavailable: using fallback');
   }
@@ -112,6 +113,34 @@ async function ask(number, question, attachment, ctx = {}) {
 // ---- owner tools (reminders / scheduled messages) ----
 async function ownerTool(name, args, ctx) {
   if (name === 'list_scheduled') return { note: describeJobs(state) };
+  if (name === 'list_waiting') {
+    const w = Object.entries(state.pending).map(([id, p]) => `#${id} ${p.type === 'send' ? 'scheduled message' : p.type === 'dev' ? 'code change' : 'access: ' + (p.name || p.number)}`);
+    return { note: w.join('\n') || 'Nothing waiting.' };
+  }
+  if (name === 'decide_request') {
+    if (!state.pending[args.id]) return { note: `Nothing waiting with #${args.id}.` };
+    setTimeout(() => live?.approve(Number(args.id), !!args.approve), 0);
+    return { note: `${args.approve ? 'Approving' : 'Declining'} #${args.id}.` };
+  }
+  if (name === 'manage_access') {
+    const who = String(args.who || '').trim();
+    const named = Object.entries(state.contacts || {}).find(([n]) => n.toLowerCase() === who.toLowerCase());
+    const num = named ? digits(named[1]) : digits(who);
+    switch (args.action) {
+      case 'list': {
+        const a = Object.entries(state.allowed).map(([n, v]) => `${v.name || ''} +${n}`.trim());
+        return { note: `Can use the assistant: ${a.join(', ') || 'nobody yet'}. Owners: you${(state.owners || []).map(o => ', +' + o).join('')}.${state.paused ? ' Paused for others.' : ''}` };
+      }
+      case 'pause': state.paused = true; save(); return { note: 'Paused for everyone except owners.' };
+      case 'resume': state.paused = false; save(); return { note: 'Resumed.' };
+      case 'allow': if (num.length < 8) return { note: 'Need a number with country code.' };
+        state.allowed[num] = { name: named?.[0] || '', since: new Date().toISOString() }; save(); return { note: `+${num} can now use the assistant.` };
+      case 'remove': delete state.allowed[num]; state.owners = (state.owners || []).filter(o => o !== num); history.delete(num); save(); return { note: `+${num} removed.` };
+      case 'make_owner': if (num.length < 8) return { note: 'Need a number with country code.' };
+        state.owners = [...new Set([...(state.owners || []), num])]; save(); return { note: `+${num} is now an owner.` };
+    }
+    return { note: 'Unknown action.' };
+  }
   if (name === 'save_contact') {
     const num = digits(args.number);
     if (num.length < 8) return { note: 'That number looks incomplete. Include the country code.' };
@@ -172,7 +201,8 @@ async function startDev(instruction) {
   await live.toSelf(`*Code change #${id}*\n${change.summary}\nFiles: ${diffStat(DIR, change)}\n\nReply *y${id}* to apply (tests run first, auto rollback if they fail) or *n${id}* to drop.`);
 }
 async function proposeDev(instruction) {
-  const { r, j } = await chat({ model: process.env.PING_DEV_MODEL || 'group/coder', messages: devMessages(DIR, instruction), max_tokens: 16000 }, 600_000);
+  // Code changes always use a strong model (Opus first) and never the free fallback.
+  const { r, j } = await chat({ model: process.env.PING_DEV_MODEL || 'group/planner', messages: devMessages(DIR, instruction), max_tokens: 16000 }, 900_000, { primaryOnly: true });
   const text = j?.choices?.[0]?.message?.content;
   if (!text) throw new Error(j?.error?.message || `gateway HTTP ${r.status}`);
   return parseDevReply(text);
@@ -225,8 +255,38 @@ async function start() {
     if (res.text) await send(jid, res.text, quoted);
   };
   const selfJid = () => jidNormalizedUser(sock.user.id);
-  const toSelf = (text) => send(selfJid(), text);
-  live = { send: (jid, text) => send(jid, text), toSelf };
+  // Notifications go to the linked account's own chat and to every extra owner number.
+  const toSelf = async (text) => {
+    await send(selfJid(), text);
+    for (const o of state.owners || []) await send(o + '@s.whatsapp.net', text).catch(() => {});
+  };
+  async function handleApproval(id, yes) {
+            const p = state.pending[id];
+            if (!p) { await toSelf(`Nothing waiting with #${id}.`); return; }
+            delete state.pending[id];
+            if (p.type === 'send') {
+              const job = (state.jobs || []).find(j => j.id === p.jobId);
+              if (!yes || !job) { state.jobs = (state.jobs || []).filter(j => j.id !== p.jobId); save(); await toSelf(`Cancelled #${id}.`); return; }
+              job.status = 'active'; save(); await toSelf(`Confirmed. #${id} goes to ${job.toLabel} at ${fmt(job.at)}.`); return;
+            }
+            if (p.type === 'dev') {
+              const change = pendingDev.get(id); pendingDev.delete(id); save();
+              if (!yes || !change) { await toSelf(`Dropped change #${id}.`); return; }
+              const res = applyDev(DIR, change);
+              if (!res.ok) { await toSelf(`Change #${id} failed its checks and was rolled back: ${res.detail}`); return; }
+              await toSelf(`Change #${id} applied (${res.detail}). Restarting.`);
+              setTimeout(() => process.exit(1), 1500);   // launchd restarts on non-zero exit
+              return;
+            }
+            if (!yes) { save(); await toSelf(`Ignored #${id}.`); return; }
+            state.allowed[p.number] = { name: p.name, since: new Date().toISOString() }; save();
+            await toSelf(`${p.name} (+${p.number}) approved. Answering them now.`);
+            const orig = pendingMsgs.get(id); pendingMsgs.delete(id);
+            const att = orig ? await readAttachment(orig).catch(() => null) : null;
+            const res = await ask(p.number, p.question, att).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+            await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/darsh ' + p.question } });
+              }
+  live = { send: (jid, text) => send(jid, text), toSelf, approve: handleApproval };
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
     if (qr) {
@@ -299,33 +359,7 @@ async function start() {
             await toSelf(`*Request #${id}*\n${d.name} (+${d.number}) wants to use the assistant${isGroup ? ' in a group' : ''}:\n“${d.question}”\n\nReply *y${id}* to allow (and answer) or *n${id}* to ignore.`);
             break;
           }
-          case 'approve': case 'deny': {
-            const p = state.pending[d.id];
-            if (!p) { await toSelf(`Nothing waiting with #${d.id}.`); break; }
-            delete state.pending[d.id];
-            if (p.type === 'send') {
-              const job = (state.jobs || []).find(j => j.id === p.jobId);
-              if (d.kind === 'deny' || !job) { state.jobs = (state.jobs || []).filter(j => j.id !== p.jobId); save(); await toSelf(`Cancelled #${d.id}.`); break; }
-              job.status = 'active'; save(); await toSelf(`Confirmed. #${d.id} goes to ${job.toLabel} at ${fmt(job.at)}.`); break;
-            }
-            if (p.type === 'dev') {
-              const change = pendingDev.get(d.id); pendingDev.delete(d.id); save();
-              if (d.kind === 'deny' || !change) { await toSelf(`Dropped change #${d.id}.`); break; }
-              const res = applyDev(DIR, change);
-              if (!res.ok) { await toSelf(`Change #${d.id} failed its checks and was rolled back: ${res.detail}`); break; }
-              await toSelf(`Change #${d.id} applied (${res.detail}). Restarting.`);
-              setTimeout(() => process.exit(1), 1500);   // launchd restarts on non-zero exit
-              break;
-            }
-            if (d.kind === 'deny') { save(); await toSelf(`Ignored #${d.id}.`); break; }
-            state.allowed[p.number] = { name: p.name, since: new Date().toISOString() }; save();
-            await toSelf(`${p.name} (+${p.number}) approved. Answering them now.`);
-            const orig = pendingMsgs.get(d.id); pendingMsgs.delete(d.id);
-            const att = orig ? await readAttachment(orig).catch(() => null) : null;
-            const res = await ask(p.number, p.question, att).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
-            await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/darsh ' + p.question } });
-            break;
-          }
+          case 'approve': case 'deny': await handleApproval(d.id, d.kind === 'approve'); break;
           case 'answer': {
             const who = d.owner ? 'owner' : m.senderNumber;
             if (!d.owner && !underRate(who)) { await send(chatId, `Too many messages. Try again later.`, msg); break; }

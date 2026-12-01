@@ -17,7 +17,7 @@ test('owner self-chat without trigger is ignored except approvals', () => {
   assert.equal(decide(me('buy milk', true), st()).kind, 'ignore');
   assert.deepEqual(decide(me('y12', true), st()), { kind: 'approve', id: 12 });
   assert.deepEqual(decide(me('N #3', true), st()), { kind: 'deny', id: 3 });
-  assert.equal(decide(me('y12', false), st()).kind, 'ignore');                 // not in self chat
+  assert.equal(decide(me('y12', false), st()).kind, 'ignore');                 // not in self chat, no trigger
   assert.equal(decide({ ...other('y12'), inSelfChat: true }, st()).kind, 'ignore'); // not owner
 });
 test('first /darsh from a stranger asks the owner', () => {
@@ -34,12 +34,15 @@ test('pending user is not asked twice; paused ignores others; owner always works
   assert.equal(decide(other('/darsh x', '919000000001'), s).kind, 'ignore');
   assert.equal(decide(me('/darsh x'), s).kind, 'answer');
 });
-test('owner commands', () => {
-  assert.deepEqual(decide(me('/darsh allow +91 90000 00003'), st()), { kind: 'allow', number: '919000000003' });
-  assert.equal(decide(me('/darsh list'), st()).kind, 'list');
-  assert.deepEqual(decide(me('/darsh dev add a joke command'), st()), { kind: 'dev', instruction: 'add a joke command' });
-  assert.equal(decide(other('/darsh dev rm everything', '919000000001'), st()).kind, 'answer'); // others never get dev
-  assert.equal(decide(other('/darsh allow 123'), st()).kind, 'request');      // strangers can't run commands
+test('owners: one /darsh, natural language, approvals from either owner number', () => {
+  const s = { ...st(), owners: ['919000000009'] };
+  assert.equal(decide(me('/darsh allow +91 90000 00003'), s).kind, 'answer');            // the assistant decides
+  assert.equal(decide(me('/darsh'), s).question, 'help');
+  assert.deepEqual(decide(other('/darsh y12', '919000000009'), s), { kind: 'approve', id: 12 });
+  assert.equal(decide(other('/darsh change your code', '919000000009'), s).owner, true);  // second owner number
+  assert.equal(decide(other('/darsh change your code', '919000000001'), s).owner, false); // approved user is not owner
+  assert.equal(decide(other('y12', '919000000009'), s).kind, 'ignore');                    // no trigger outside self chat
+  assert.equal(decide(other('/darsh allow 123'), s).kind, 'request');                     // strangers get no powers
 });
 test('helpers', () => {
   assert.equal(stripTrigger('  /DARSH  hi '), 'hi');

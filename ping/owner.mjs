@@ -23,6 +23,16 @@ export const OWNER_TOOL_SPECS = [
       name: 'edit_own_code', description: "Change this assistant's own behaviour or code (owner request). Prepares a change and asks the owner to approve it.",
       parameters: { type: 'object', properties: { instruction: { type: 'string', description: 'What to change, in plain words' } }, required: ['instruction'] } } },
   { type: 'function', function: {
+      name: 'decide_request', description: 'Approve or decline a waiting item by its number (access request, scheduled message or code change).',
+      parameters: { type: 'object', properties: { id: { type: 'number' }, approve: { type: 'boolean' } }, required: ['id', 'approve'] } } },
+  { type: 'function', function: {
+      name: 'manage_access', description: 'Allow or remove a person, list who can use the assistant, or pause/resume it for others.',
+      parameters: { type: 'object', properties: {
+        action: { type: 'string', enum: ['allow', 'remove', 'list', 'pause', 'resume', 'make_owner'] },
+        who: { type: 'string', description: 'Phone number with country code or saved name (for allow/remove/make_owner)' } }, required: ['action'] } } },
+  { type: 'function', function: {
+      name: 'list_waiting', description: 'List items waiting for the owner to approve.', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: {
       name: 'list_scheduled', description: 'List upcoming reminders and scheduled messages.', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: {
       name: 'cancel_scheduled', description: 'Cancel a reminder or scheduled message by its number.',
@@ -33,7 +43,9 @@ export const OWNER_NOTE = () => `\n\nOwner mode. Current local time: ${new Date(
   `For reminders, alarms or "message X at <time>", call schedule_reminder or schedule_message with an exact ISO time. ` +
   `You cannot ring the phone or make calls; a reminder message is the alarm. ` +
   `To message someone by name they must be saved (save_contact); if the name is unknown, ask for their number. ` +
-  `You CAN change your own code and behaviour: when the owner asks for that, call edit_own_code. Keep confirmations to one line.`;
+  `You CAN change your own code and behaviour: when the owner asks for that, call edit_own_code. ` +
+  `The owner only knows the /darsh trigger: understand plain requests like "approve 12", "who can use you", "pause", "add Rahul". ` +
+  `If they just say /darsh or ask what you can do, list your abilities in a few short lines. Keep confirmations to one line.`;
 
 const fmt = (ms) => new Date(ms).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 

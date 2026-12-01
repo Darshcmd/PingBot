@@ -139,13 +139,12 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 <details>
 <summary><b>Access rules</b></summary>
 
-- Someone's **first** `/darsh` sends you a request in your "Message yourself" chat. Reply `y<id>` to allow them, `n<id>` to ignore.
-- Approved people can use `/darsh` freely after that.
-- Your own `/darsh` works anywhere, no approval needed.
-- Owner commands: `/darsh help`, `allow <number>`, `revoke <number>`, `list`, `pause`, `resume`.
-- Rate limited per person. Files are only downloaded when the caption starts with `/darsh`.
-- Reminders, scheduled messages and `/darsh dev` are **owner only**. Scheduled messages never send without your `y`; ones missed while offline are skipped, not sent late.
-- Self-edits can only touch Ping's own source files. Every change is checked, tested and committed to a local git history, and rolled back automatically if anything fails.
+- **One command: `/darsh`.** Owners just say what they want in plain words: "approve 12", "who can use you", "pause", "remind me at 7", "change your code so ...". The assistant picks the right action.
+- **Owners:** the linked WhatsApp account plus any extra numbers you make owners. Notifications reach every owner number.
+- Someone's **first** `/darsh` sends owners a request. Reply `y<id>` in your own chat, or `/darsh approve <id>` from any owner number.
+- Approved people can use `/darsh` freely after that. They never get owner powers.
+- Reminders, scheduled messages, access changes and code changes are **owner only**. Scheduled messages never send without approval; ones missed while offline are skipped, not sent late.
+- **Code changes always use a strong model** (Opus first) and never the free fallback. Every change is checked, tested, committed to a local git history and rolled back automatically if anything fails.
 </details>
 
 <details>

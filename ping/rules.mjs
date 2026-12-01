@@ -26,27 +26,21 @@ export function digits(s) {
  * state = { allowed: {number: {...}}, pending: {id: {...}}, paused }
  */
 export function decide(m, state) {
-  // Approval replies are only read in the owner's own "Message yourself" chat.
+  const isOwner = !!m.fromMe || (state.owners || []).includes(digits(m.senderNumber));
+
+  // Approval replies without the trigger are only read in the linked account's own "Message yourself" chat.
   if (m.fromMe && m.inSelfChat && typeof m.text === 'string') {
-    const a = m.text.trim().match(/^([yn])\s*#?(\d+)$/i);
-    if (a) return { kind: a[1].toLowerCase() === 'y' ? 'approve' : 'deny', id: Number(a[2]) };
+    const a = m.text.trim().match(/^(y|yes|n|no)\s*#?(\d+)$/i);
+    if (a) return { kind: /^y/i.test(a[1]) ? 'approve' : 'deny', id: Number(a[2]) };
   }
 
   const body = stripTrigger(m.text);
   if (body === null) return { kind: 'ignore' };               // privacy: never look further
 
-  if (m.fromMe) {
-    const [cmd, ...args] = body.split(/\s+/);
-    switch ((cmd || '').toLowerCase()) {
-      case 'allow':  return { kind: 'allow', number: digits(args.join('')) };
-      case 'revoke': return { kind: 'revoke', number: digits(args.join('')) };
-      case 'list':   return { kind: 'list' };
-      case 'dev':    return { kind: 'dev', instruction: args.join(' ') };
-      case 'pause':  return { kind: 'pause' };
-      case 'resume': return { kind: 'resume' };
-      case 'help': case '': return { kind: 'help' };
-      default:       return { kind: 'answer', question: body, owner: true };
-    }
+  if (isOwner) {
+    const a = body.match(/^(y|yes|n|no)\s*#?(\d+)$/i);       // "/darsh y12" works from any owner number
+    if (a) return { kind: /^y/i.test(a[1]) ? 'approve' : 'deny', id: Number(a[2]) };
+    return { kind: 'answer', question: body || 'help', owner: true };   // everything else: the assistant decides
   }
 
   if (state.paused) return { kind: 'ignore' };
