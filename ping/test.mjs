@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { decide, stripTrigger, digits, chatKey, parseReaction, BOT_MARK } from './rules.mjs';
-import { TOOL_SPECS } from './tools.mjs';
+import { TOOL_SPECS, rememberFact, forgetFact, loadFacts, formatFacts, clearFacts, isSensitiveFact, runTool } from './tools.mjs';
 
 const st = () => ({ allowed: { '919000000001': { name: 'Rahul' } }, pending: {}, paused: false });
 const other = (text, num = '919000000002') => ({ text, fromMe: false, inSelfChat: false, senderNumber: num, senderName: 'X' });
@@ -34,7 +37,7 @@ test('pending user is not asked twice; paused ignores others; owner always works
   const s = st(); s.pending[1] = { number: '919000000002' };
   assert.equal(decide(other('/darsh again'), s).kind, 'ignore');
   s.paused = true;
-  assert.equal(decide(other('/darsh x', '919000000001'), s).kind, 'ignore');
+  assert.equal(decide(other('/darsh x', '919000000001'), s).kind, 'paused_notice');
   assert.equal(decide(me('/darsh x'), s).kind, 'answer');
 });
 test('owners: one /darsh, natural language, approvals from either owner number', () => {
@@ -72,8 +75,35 @@ test('chatKey separates threads by chat', () => {
   assert.equal(chatKey('555@lid', '+91 9000-000001'), '919000000001');
   assert.equal(chatKey('555@lid', ''), '555@lid');
 });
+test('knowledge store saves basic facts, isolates scopes, and blocks sensitive info', async () => {
+  assert.ok(TOOL_SPECS.some(t => t.function.name === 'remember_fact'));
+  assert.ok(TOOL_SPECS.some(t => t.function.name === 'forget_fact'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ping-know-'));
+  const file = path.join(dir, 'knowledge.json');
+  try {
+    assert.equal(rememberFact('owner', { about: 'Rahul', fact: 'hates pineapple on pizza' }, file).ok, true);
+    assert.equal(rememberFact('owner', { about: 'Rahul', fact: 'hates pineapple on pizza' }, file).ok, true);
+    assert.equal(loadFacts('owner', file).length, 1);
+    assert.match(formatFacts('owner', file), /Rahul: hates pineapple on pizza/);
+    assert.equal(formatFacts('919000000002', file), '');
+    assert.equal(isSensitiveFact('my password is abc'), true);
+    assert.equal(isSensitiveFact('card 4111 2222 3333 4444'), true);
+    assert.equal(isSensitiveFact('born 12-05-2001'), false);
+    assert.equal(rememberFact('owner', { about: 'Darsh', fact: 'ATM pin is 1234' }, file).ok, false);
+    assert.equal(loadFacts('owner', file).length, 1);
+    const viaTool = await runTool('remember_fact', { about: 'Priya', fact: 'loves matcha' }, { scope: 'g@g.us', knowledgeFile: file });
+    assert.equal(viaTool.note, 'Remembered.');
+    assert.match(formatFacts('g@g.us', file), /Priya: loves matcha/);
+    assert.equal(forgetFact('owner', 'pineapple', file).ok, true);
+    assert.equal(loadFacts('owner', file).length, 0);
+    clearFacts('g@g.us', file);
+    assert.equal(loadFacts('g@g.us', file).length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
-import { parseWhen, addJob, takeDue, parseDevReply, findReactionTarget, OWNER_TOOL_SPECS } from './owner.mjs';
+import { parseWhen, addJob, takeDue, parseDevReply, findReactionTarget, OWNER_TOOL_SPECS, isSelfTarget, isLogOrReport, guardOutgoingSend } from './owner.mjs';
 test('scheduling helpers', () => {
   const now = Date.parse('2026-12-01T10:00:00+05:30');
   assert.equal(parseWhen('2026-12-01T11:00:00+05:30', now), now + 3_600_000);
@@ -88,6 +118,42 @@ test('scheduling helpers', () => {
   assert.deepEqual(fire.map(j => j.text), ['a']);
   assert.deepEqual(skipped.map(j => j.text), ['late']);           // too late: never sent
   assert.equal(s.jobs.find(j => j.text === 'unconfirmed').status, 'awaiting'); // never fires without y
+});
+test('safeguard blocks logs, reports, and activity info to contacts and allows #me', () => {
+  const selfIds = ['919999999999@s.whatsapp.net', '88888888@lid'];
+  assert.equal(isSelfTarget('#me', selfIds), true);
+  assert.equal(isSelfTarget('self', selfIds), true);
+  assert.equal(isSelfTarget('919999999999:2@s.whatsapp.net', selfIds), true);
+  assert.equal(isSelfTarget('919000000001@s.whatsapp.net', selfIds), false);
+  assert.equal(isSelfTarget('12036301@g.us', selfIds), false);
+
+  assert.equal(isLogOrReport('2026-12-01T10:00:00.000Z action answer'), true);
+  assert.equal(isLogOrReport('Activity report: 5 messages handled today'), true);
+  assert.equal(isLogOrReport('Error log: gateway HTTP 500'), true);
+  assert.equal(isLogOrReport('Allowed:\n• Rahul +919000000001'), true);
+  assert.equal(isLogOrReport('See attached', 'activity-log.txt'), true);
+  assert.equal(isLogOrReport('Happy birthday Rahul!'), false);
+  assert.equal(isLogOrReport('Did you finish your project report?'), false);
+
+  const contact = '919000000001@s.whatsapp.net';
+  assert.equal(guardOutgoingSend({ to: contact, text: 'Assistant activity: 3 requests handled', selfIds }).blocked, true);
+  assert.equal(guardOutgoingSend({ to: '12036301@g.us', text: 'Daily report: all good', selfIds }).blocked, true);
+  assert.equal(guardOutgoingSend({ to: contact, text: 'See you at 7pm', selfIds }).blocked, false);
+  assert.equal(guardOutgoingSend({ to: '#me', text: 'Activity log: 3 jobs fired', selfIds }).blocked, false);
+  assert.equal(guardOutgoingSend({ to: '919999999999@s.whatsapp.net', text: 'Activity log: 3 jobs fired', selfIds }).blocked, false);
+
+  // Scheduled jobs containing logs/reports to a contact are blocked before firing and reported.
+  const now = Date.parse('2026-12-01T10:00:00+05:30');
+  const s = { nextId: 1, jobs: [] };
+  addJob(s, { type: 'message', at: now - 1000, to: contact, toLabel: 'Rahul', status: 'active', text: 'Activity report: 4 messages handled' });
+  addJob(s, { type: 'message', at: now - 1000, to: '919999999999@s.whatsapp.net', toLabel: '#me', status: 'active', text: 'Activity report: 4 messages handled' });
+  addJob(s, { type: 'message', at: now - 1000, to: contact, toLabel: 'Rahul', status: 'active', text: 'Hey Rahul, call me at 5' });
+  const { fire, blocked } = takeDue(s, now, () => true, () => false, 120_000, selfIds);
+  assert.deepEqual(blocked.map(j => j.to), [contact]);
+  assert.deepEqual(fire.map(j => j.text), ['Activity report: 4 messages handled', 'Hey Rahul, call me at 5']);
+  const secondPass = takeDue(s, now + 1000, () => true, () => false, 120_000, selfIds);
+  assert.equal(secondPass.fire.length, 0);
+  assert.equal(secondPass.blocked.length, 0);
 });
 test('reaction target resolution and owner-only tool', () => {
   assert.ok(OWNER_TOOL_SPECS.some(t => t.function.name === 'react_message'));
@@ -141,4 +207,14 @@ test('state merge between Mac and tablet', () => {
   assert.equal(q.devQueue[92].instruction, 'x');
   const done = { devQueue: {} }; markDeleted(done, 'devq', 92);
   assert.equal(merge(done, q).devQueue[92], undefined);
+});
+test('/darsh pause toggles; bypass is suspended while paused', () => {
+  const s = { ...st(), owners: [] }; s.allowed['919000000005'] = { bypass: true };
+  assert.equal(decide(me('/darsh pause'), s).kind, 'pause');
+  s.paused = true;
+  assert.equal(decide(me('/darsh pause'), s).kind, 'resume');
+  assert.equal(decide(other('hello', '919000000005'), s).kind, 'ignore');
+  assert.equal(decide(other('/darsh hello', '919000000005'), s).kind, 'paused_notice');
+  s.paused = false;
+  assert.equal(decide(other('hello', '919000000005'), s).kind, 'answer');
 });

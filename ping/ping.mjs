@@ -10,7 +10,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { merge, markDeleted, newId } from './sync-state.mjs';
-import { decide, digits, HELP, stripTrigger, chatKey, parseReaction, BOT_MARK } from './rules.mjs';
+import { decide, digits, HELP, stripTrigger, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT } from './rules.mjs';
 
 // The encryption library prints session internals (including private keys) via console.info/warn/error.
 // Never let those reach the log files.
@@ -538,7 +538,7 @@ async function start() {
         let otherHandled = null;
         if (d.kind === 'approve' || d.kind === 'deny') { if (!mine(d.id)) otherHandled = () => sawToken('#' + d.id, since); }
         else if (ROLE === 'standby') {
-          if (d.kind === 'answer') otherHandled = () => sawQuote(msg.key.id, since);
+          if (['answer', 'pause', 'resume', 'paused_notice'].includes(d.kind)) otherHandled = () => sawQuote(msg.key.id, since);
           else if (d.kind === 'request') otherHandled = () => sawToken('+' + d.number, since);
         }
         const run = async () => {
@@ -557,8 +557,9 @@ async function start() {
               startDev(d.instruction);
               break;
             }
-            case 'pause': state.paused = true; save(); await send(chatId, `Paused for everyone except you.`, msg); break;
-            case 'resume': state.paused = false; save(); await send(chatId, `Resumed.`, msg); break;
+            case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); await send(chatId, `Paused. Others now get "${PAUSED_TEXT}". Bypass is off until you resume. Send /darsh pause again to resume.`, msg); break;
+            case 'resume': state.paused = false; state.pausedAt = Date.now(); save(); await send(chatId, `Resumed. Bypass is back on.`, msg); break;
+            case 'paused_notice': await send(chatId, PAUSED_TEXT, msg); break;
 
             case 'request': {
               const id = newId(state, INSTANCE);

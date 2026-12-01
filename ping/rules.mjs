@@ -3,6 +3,7 @@
 // THE PRIVACY RULE: a message is only looked at if its text starts with the trigger.
 // Anything else returns { kind: 'ignore' } before the text is stored, logged or sent anywhere.
 
+export const PAUSED_TEXT = 'Bot has been paused by darsh';
 export const TRIGGER = '/darsh';
 /** Invisible mark at the end of every assistant message, so neither machine answers the other's replies. */
 export const BOT_MARK = '⁣';
@@ -71,17 +72,19 @@ export function decide(m, state) {
   if (body === null && ownerChat && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   // "Bypass" people: in their own chat with the assistant, no trigger needed. No owner powers.
   const n0 = digits(m.senderNumber);
-  if (body === null && !isOwner && !m.fromMe && state.allowed?.[n0]?.bypass && !String(m.chatId || '').endsWith('@g.us') && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
+  if (body === null && !isOwner && !m.fromMe && !state.paused && state.allowed?.[n0]?.bypass && !String(m.chatId || '').endsWith('@g.us') && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null && m.replyToBot && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null) return { kind: 'ignore' };               // privacy: never look further
 
   if (isOwner) {
+    if (/^(pause|stop)$/i.test(body)) return { kind: state.paused ? 'resume' : 'pause' };   // /darsh pause toggles
+    if (/^(resume|unpause|start)$/i.test(body)) return { kind: 'resume' };
     const a = body.match(/^(y|yes|n|no)\s*#?(\d+)$/i);       // "/darsh y12" works from any owner number
     if (a) return { kind: /^y/i.test(a[1]) ? 'approve' : 'deny', id: Number(a[2]) };
     return { kind: 'answer', question: body || 'help', owner: true };   // everything else: the assistant decides
   }
 
-  if (state.paused) return { kind: 'ignore' };
+  if (state.paused) return body ? { kind: 'paused_notice' } : { kind: 'ignore' };   // everyone else hears it is paused
   if (!body) return { kind: 'ignore' };
   const n = digits(m.senderNumber);
   if (n && state.allowed[n]) return { kind: 'answer', question: body, owner: false };
