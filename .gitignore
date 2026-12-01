@@ -18,3 +18,4 @@ ping/link-whatsapp.png
 ping/ping.env
 ping/sync.local.json
 ping/*.env
+ping/.logs-wiped

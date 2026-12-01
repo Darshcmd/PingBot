@@ -32,6 +32,16 @@ try {
   if (merged !== JSON.stringify(remote, null, 1)) { ssh(`umask 077; cat > ${REMOTE_DIR}/state.json.new && mv ${REMOTE_DIR}/state.json.new ${REMOTE_DIR}/state.json`, merged); log('state updated on tablet'); }
 } catch (e) { log('state sync failed:', e.message.split('\n')[0]); }
 
+// 1b. tablet settings (kept in its untracked ping.env) + one-time wipe of old logs that held session keys
+try {
+  const want = { PING_MODEL: 'group/chat', PING_FALLBACK_MODEL: 'qwen3.8-27b', PING_STANDBY_DELAY: '15000' };
+  const env = ssh(`cat ${REMOTE_DIR}/ping.env`);
+  let next = env;
+  for (const [k, v] of Object.entries(want)) next = new RegExp(`^${k}=`, 'm').test(next) ? next.replace(new RegExp(`^${k}=.*$`, 'm'), `${k}=${v}`) : next.trimEnd() + `\n${k}=${v}\n`;
+  if (next !== env) { ssh(`umask 077; cat > ${REMOTE_DIR}/ping.env`, next); ssh('export SVDIR=$PREFIX/var/service; sv restart ping >/dev/null'); log('tablet settings updated'); }
+  ssh(`test -f ${REMOTE_DIR}/.logs-wiped || { : > ~/ai-gateway/logs/ping.log; touch ${REMOTE_DIR}/.logs-wiped; }`);
+} catch (e) { log('tablet settings failed:', e.message.split('\n')[0]); }
+
 // 2. code
 try {
   try { git('remote', 'get-url', 'tablet'); } catch { git('remote', 'add', 'tablet', `ssh://${TAB_USER}@${TAB}${REMOTE_DIR}`); }

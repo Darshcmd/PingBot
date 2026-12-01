@@ -208,7 +208,7 @@ node --test test.mjs     # privacy and approval rules
 node ping.mjs            # scan the QR: WhatsApp → Linked devices → Link a device
 ```
 
-Defaults: gateway `http://127.0.0.1:3425/v1`, model `group/coder`.
+Defaults: gateway `http://127.0.0.1:3425/v1`, model `group/coder`. For fast replies use a quick chat role (we use `group/chat`: Groq Qwen 3.8 first, about 0.5 to 1 second per reply, with tools).
 Override with `PING_GATEWAY` and `PING_MODEL`.
 
 **Run it 24/7 on the tablet with the Mac as the smart brain.** Set `PING_GATEWAY` to the Mac's

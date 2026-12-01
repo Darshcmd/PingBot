@@ -10,7 +10,13 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { merge, markDeleted, newId } from './sync-state.mjs';
-import { decide, digits, HELP } from './rules.mjs';
+import { decide, digits, HELP, stripTrigger } from './rules.mjs';
+
+// The encryption library prints session internals (including private keys) via console.info/warn/error.
+// Never let those reach the log files.
+const SECRETISH = /session|prekey|privKey|rootKey|chainKey|SessionEntry|ephemeral/i;
+console.info = () => {}; console.debug = () => {};
+for (const k of ['warn', 'error']) { const orig = console[k]; console[k] = (...a) => { if (a.some(x => SECRETISH.test(typeof x === 'string' ? x : '') || (x && typeof x === 'object' && !(x instanceof Error)))) return; orig(...a); }; }
 import { OWNER_TOOL_SPECS, OWNER_NOTE, parseWhen, addJob, describeJobs, takeDue, fmt, devMessages, parseDevReply, applyDev, diffStat, undoLastDev } from './owner.mjs';
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
@@ -389,8 +395,14 @@ async function start() {
         const ownNums = [digits(sock.user.id), digits(sock.user.lid)].filter(Boolean);
         const inSelfChat = fromMe && (ownNums.includes(digits(chatId)) || ownNums.includes(digits(msg.key.remoteJidAlt)));
         const isGroup = chatId?.endsWith('@g.us');
-        const senderJid = isGroup ? (msg.key.participantAlt || msg.key.participantPn || msg.key.participant)
-                                  : (msg.key.remoteJidAlt || chatId);
+        let senderJid = isGroup ? (msg.key.participantAlt || msg.key.participantPn || msg.key.participant)
+                                : (msg.key.remoteJidAlt || chatId);
+        // WhatsApp may show people under an anonymous id (@lid). For /darsh messages only, map it back
+        // to the phone number so owners and approved people are recognised.
+        if (senderJid?.endsWith('@lid') && stripTrigger(text) !== null) {
+          const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(senderJid).catch(() => null);
+          if (pn) senderJid = pn; else log('could not map an anonymous id to a number');
+        }
         const m = { text, fromMe, inSelfChat, senderNumber: digits(senderJid), senderName: msg.pushName, chatId };
 
         const d = decide(m, state);                     // privacy gate: non-/darsh stops here
