@@ -93,4 +93,9 @@ test('state merge between Mac and tablet', () => {
   // entries without timestamps (older state files) must survive a merge
   const old = merge({ owners: ['915'], contacts: { Mom: '916' } }, {});
   assert.deepEqual(old.owners, ['915']); assert.equal(old.contacts.Mom, '916');
+  // a code change queued on the tablet reaches the laptop, and once done it doesn't come back
+  const q = merge({}, { devQueue: { 92: { instruction: 'x', at: 5 } } });
+  assert.equal(q.devQueue[92].instruction, 'x');
+  const done = { devQueue: {} }; markDeleted(done, 'devq', 92);
+  assert.equal(merge(done, q).devQueue[92], undefined);
 });

@@ -215,8 +215,8 @@ async function ownerTool(name, args, ctx) {
 
 // One scheduler for the whole process (survives reconnects); jobs persist in state.json.
 setInterval(async () => {
-  if (!live) return;
-  const selfChat = live.selfJid?.() || '';
+  if (!live || !live.selfJid()) return;             // not connected yet
+  const selfChat = live.selfJid();
   const { fire, skipped } = takeDue(state, Date.now(), j => mine(j.id),
     j => sawSend(j.type === 'reminder' ? selfChat : j.to, j.type === 'reminder' ? `Reminder: ${j.text}` : j.text, j.at - 60_000), STANDBY_DELAY * 4);
   if (!fire.length && !skipped.length) return;
@@ -231,11 +231,30 @@ setInterval(async () => {
   for (const j of skipped) await live.toSelf(`Skipped scheduled message #${j.id} to ${j.toLabel}: it was due ${fmt(j.at)} while I was offline.`).catch(() => {});
 }, 20_000);
 
-// ---- self-editing (owner only, approval required) ----
-async function startDev(instruction) {
+// ---- queued code changes (made while the laptop was away) are done by the primary ----
+let devBusy = false;
+setInterval(async () => {
+  if (ROLE !== 'primary' || devBusy || !live?.selfJid()) return;
+  const [id, item] = Object.entries(state.devQueue || {})[0] || [];
+  if (!id) return;
+  devBusy = true;
+  markDeleted(state, 'devq', id); delete state.devQueue[id]; save();
+  await live.toSelf(`Making queued change #${id} now.`);
+  await startDev(item.instruction, true).catch(e => log('queued dev failed', e.message));
+  devBusy = false;
+}, 60_000);
+
+// ---- self-editing (owner only) ----
+async function startDev(instruction, quiet = false) {
   if (!instruction || !live) return;
-  await live.toSelf('Working on that change now (strong model, then tests).');
+  if (!quiet) await live.toSelf('Working on that change now (strong model, then tests).');
   const change = await proposeDev(instruction).catch(e => ({ error: e.message }));
+  if (change.error && ROLE === 'standby' && /not reachable|did not answer/.test(change.error)) {
+    const id = newId(state, INSTANCE);
+    state.devQueue = { ...(state.devQueue || {}), [id]: { instruction, at: Date.now() } }; save();
+    await live.toSelf(`Your laptop is off or out of reach, and code changes need its strong model. Queued as #${id}: the laptop will make this change as soon as it syncs with me.`);
+    return;
+  }
   if (change.error) { await live.toSelf(`Couldn't make the change: ${change.error}`); return; }
   const files = diffStat(DIR, change);
   const res = applyDev(DIR, change);
@@ -297,9 +316,10 @@ async function start() {
     }
     if (res.text) await send(jid, res.text, quoted);
   };
-  const selfJid = () => jidNormalizedUser(sock.user.id);
+  const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
   // Notifications go to the linked account's own chat and to every extra owner number.
   const toSelf = async (text) => {
+    if (!selfJid()) return;
     await send(selfJid(), text);
     for (const o of state.owners || []) await send(o + '@s.whatsapp.net', text).catch(() => {});
   };

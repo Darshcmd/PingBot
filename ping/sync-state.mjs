@@ -25,6 +25,7 @@ export function merge(a = {}, b = {}) {
 
   const allowed = mapMerge('allowed', a.allowed, b.allowed, v => T(v.since));
   const pending = mapMerge('pending', a.pending, b.pending, v => T(v.at));
+  const devQueue = mapMerge('devq', a.devQueue, b.devQueue, v => T(v.at));
   const contactsT = { ...(a.contactsT || {}) };
   for (const [k, v] of Object.entries(b.contactsT || {})) contactsT[k] = Math.max(contactsT[k] || 0, v);
   const contacts = {};
@@ -46,7 +47,7 @@ export function merge(a = {}, b = {}) {
 
   return {
     ...a, ...b,
-    allowed, pending, contacts, contactsT, owners, ownersT, jobs, tomb,
+    allowed, pending, devQueue, contacts, contactsT, owners, ownersT, jobs, tomb,
     paused: T(b.pausedAt) > T(a.pausedAt) ? !!b.paused : !!a.paused,
     pausedAt: Math.max(T(a.pausedAt), T(b.pausedAt)),
     nextId: Math.max(a.nextId || 1, b.nextId || 1),
