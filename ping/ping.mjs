@@ -500,7 +500,7 @@ async function start() {
                                 : (msg.key.remoteJidAlt || chatId);
         // WhatsApp may show people under an anonymous id (@lid). For /darsh messages only, map it back
         // to the phone number so owners and approved people are recognised.
-        if (senderJid?.endsWith('@lid') && stripTrigger(text) !== null) {
+        if (senderJid?.endsWith('@lid')) {   // local lookup only, no network, no text read
           const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(senderJid).catch(() => null);
           if (pn) senderJid = pn; else log('could not map an anonymous id to a number');
         }
