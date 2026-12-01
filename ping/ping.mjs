@@ -10,7 +10,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { merge, markDeleted, newId } from './sync-state.mjs';
-import { decide, digits, HELP, stripTrigger, chatKey, parseReaction } from './rules.mjs';
+import { decide, digits, HELP, stripTrigger, chatKey, parseReaction, BOT_MARK } from './rules.mjs';
 
 // The encryption library prints session internals (including private keys) via console.info/warn/error.
 // Never let those reach the log files.
@@ -61,7 +61,7 @@ const mine = (id) => Number(id) % 10 === INSTANCE;
 // What the other machine sent (seen because both are linked to the same account). Only quote ids,
 // "#123" / "+91..." tokens and a hash of chat+text are kept, for 15 minutes. No message text is stored.
 const seen = [];
-const hashOut = (chat, text) => crypto.createHash('sha1').update(digits(chat) + '|' + String(text).trim()).digest('hex');
+const hashOut = (chat, text) => crypto.createHash('sha1').update(digits(chat) + '|' + String(text).replace(/\u2063/g, '').trim()).digest('hex');
 function recordOutgoing(msg) {
   const mm = msg.message || {};
   const inner = mm.extendedTextMessage || mm.imageMessage || mm.documentMessage || mm.documentWithCaptionMessage?.message?.documentMessage || {};
@@ -351,7 +351,7 @@ async function start() {
 
   const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
   const send = async (jid, text, quoted) => {
-    const m = await sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
+    const m = await sock.sendMessage(jid, { text: String(text) + BOT_MARK }, quoted ? { quoted } : undefined);
     if (m?.key?.id) {
       sentIds.add(m.key.id);
       recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });

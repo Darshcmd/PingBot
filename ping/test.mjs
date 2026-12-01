@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, stripTrigger, digits } from './rules.mjs';
+import { decide, stripTrigger, digits, chatKey, parseReaction, BOT_MARK } from './rules.mjs';
+import { TOOL_SPECS } from './tools.mjs';
 
 const st = () => ({ allowed: { '919000000001': { name: 'Rahul' } }, pending: {}, paused: false });
 const other = (text, num = '919000000002') => ({ text, fromMe: false, inSelfChat: false, senderNumber: num, senderName: 'X' });
@@ -13,8 +14,10 @@ test('privacy: messages without /darsh are ignored for everyone', () => {
     assert.equal(decide(me(t), st()).kind, 'ignore', 'owner ' + t);
   }
 });
-test('owner self-chat without trigger is ignored except approvals', () => {
-  assert.equal(decide(me('buy milk', true), st()).kind, 'ignore');
+test('owner private chats need no trigger; other chats still do', () => {
+  assert.equal(decide(me('buy milk', true), st()).kind, 'answer');
+  assert.equal(decide(me('buy milk' + BOT_MARK, true), st()).kind, 'ignore');   // the assistant's own reply
+  assert.equal(decide(me('buy milk', false), st()).kind, 'ignore');             // owner talking to someone else
   assert.deepEqual(decide(me('y12', true), st()), { kind: 'approve', id: 12 });
   assert.deepEqual(decide(me('N #3', true), st()), { kind: 'deny', id: 3 });
   assert.equal(decide(me('y12', false), st()).kind, 'ignore');                 // not in self chat, no trigger
@@ -41,7 +44,8 @@ test('owners: one /darsh, natural language, approvals from either owner number',
   assert.deepEqual(decide(other('/darsh y12', '919000000009'), s), { kind: 'approve', id: 12 });
   assert.equal(decide(other('/darsh change your code', '919000000009'), s).owner, true);  // second owner number
   assert.equal(decide(other('/darsh change your code', '919000000001'), s).owner, false); // approved user is not owner
-  assert.equal(decide(other('y12', '919000000009'), s).kind, 'ignore');                    // no trigger outside self chat
+  assert.deepEqual(decide(other('y12', '919000000009'), s), { kind: 'approve', id: 12 });  // owner DM: no trigger needed
+  assert.equal(decide({ ...other('y12', '919000000009'), chatId: 'g@g.us' }, s).kind, 'ignore'); // groups still need it
   assert.equal(decide(other('/darsh allow 123'), s).kind, 'request');                     // strangers get no powers
 });
 test('helpers', () => {
@@ -49,8 +53,27 @@ test('helpers', () => {
   assert.equal(digits('919000000001@s.whatsapp.net'), '919000000001');
   assert.equal(digits('919000000001:12@s.whatsapp.net'), '919000000001');
 });
+test('parseReaction extracts valid emoji reactions cleanly', () => {
+  assert.deepEqual(parseReaction('[react:😂] That is hilarious'), { reaction: '😂', text: 'That is hilarious' });
+  assert.deepEqual(parseReaction('  [react: 🎉]\nCongrats!'), { reaction: '🎉', text: 'Congrats!' });
+  assert.deepEqual(parseReaction('[react:❤️]'), { reaction: '❤️', text: '' });
+  assert.deepEqual(parseReaction('[react:👍]'), { reaction: '👍', text: '' });
+  assert.deepEqual(parseReaction('[react:👋] Hey there'), { reaction: '👋', text: 'Hey there' });
+  assert.deepEqual(parseReaction('So true [react:🙌]'), { reaction: '🙌', text: 'So true' });
+  assert.deepEqual(parseReaction('[react:🎉🔥] Woo'), { reaction: '🎉', text: 'Woo' });
+  assert.deepEqual(parseReaction('[react:👍🏽] Got it'), { reaction: '👍🏽', text: 'Got it' });
+  assert.deepEqual(parseReaction('[react:none] Plain reply'), { reaction: null, text: 'Plain reply' });
+  assert.deepEqual(parseReaction('Just normal text'), { reaction: null, text: 'Just normal text' });
+});
+test('chatKey separates threads by chat', () => {
+  assert.equal(chatKey('12036301@g.us', '919000000001'), '12036301@g.us');
+  assert.equal(chatKey('12036301@g.us', '919000000002'), '12036301@g.us');
+  assert.equal(chatKey('919000000001@s.whatsapp.net', '919000000001'), '919000000001');
+  assert.equal(chatKey('555@lid', '+91 9000-000001'), '919000000001');
+  assert.equal(chatKey('555@lid', ''), '555@lid');
+});
 
-import { parseWhen, addJob, takeDue, parseDevReply } from './owner.mjs';
+import { parseWhen, addJob, takeDue, parseDevReply, findReactionTarget, OWNER_TOOL_SPECS } from './owner.mjs';
 test('scheduling helpers', () => {
   const now = Date.parse('2026-12-01T10:00:00+05:30');
   assert.equal(parseWhen('2026-12-01T11:00:00+05:30', now), now + 3_600_000);
@@ -65,6 +88,26 @@ test('scheduling helpers', () => {
   assert.deepEqual(fire.map(j => j.text), ['a']);
   assert.deepEqual(skipped.map(j => j.text), ['late']);           // too late: never sent
   assert.equal(s.jobs.find(j => j.text === 'unconfirmed').status, 'awaiting'); // never fires without y
+});
+test('reaction target resolution and owner-only tool', () => {
+  assert.ok(OWNER_TOOL_SPECS.some(t => t.function.name === 'react_message'));
+  assert.ok(!TOOL_SPECS.some(t => t.function.name === 'react_message'));
+  const recent = [
+    { key: { id: 'm1', remoteJid: 'g@g.us' }, senderName: 'Rahul', senderNumber: '919000000001', fromMe: false, isAssistant: false },
+    { key: { id: 'm2', remoteJid: 'g@g.us' }, senderName: '', senderNumber: '919999999999', fromMe: true, isAssistant: false },
+    { key: { id: 'm3', remoteJid: 'g@g.us' }, senderName: '', senderNumber: '919999999999', fromMe: true, isAssistant: true },
+    { key: { id: 'm4', remoteJid: 'g@g.us' }, senderName: 'Priya', senderNumber: '919000000002', fromMe: false, isAssistant: false },
+    { key: { id: 'cmd', remoteJid: 'g@g.us' }, senderName: '', senderNumber: '919999999999', fromMe: true, isAssistant: false },
+  ];
+  const opts = { currentMsgId: 'cmd', contacts: { Rahul: '919000000001' }, allowed: {} };
+  assert.equal(findReactionTarget(recent, { ...opts, target: 'the last message' })?.id, 'm4');
+  assert.equal(findReactionTarget(recent, { ...opts, target: 'current' })?.id, 'cmd');
+  assert.equal(findReactionTarget(recent, { ...opts, target: "Rahul's message" })?.id, 'm1');
+  assert.equal(findReactionTarget(recent, { ...opts, target: 'my last message' })?.id, 'm2');
+  assert.equal(findReactionTarget(recent, { ...opts, target: 'your message' })?.id, 'm3');
+  assert.equal(findReactionTarget(recent, { ...opts, quoted: { stanzaId: 'm1', key: { id: 'm1', fromMe: false } } })?.id, 'm1');
+  assert.equal(findReactionTarget(recent, { ...opts, quoted: { stanzaId: 'old', key: { id: 'old', fromMe: true } } })?.id, 'old');
+  assert.equal(findReactionTarget(recent, { ...opts, target: 'nobody' }), null);
 });
 test('self-edit only touches its own files', () => {
   assert.throws(() => parseDevReply('{"summary":"x","files":[{"path":"../../.ssh/id","content":"x"}]}'), /refused/);

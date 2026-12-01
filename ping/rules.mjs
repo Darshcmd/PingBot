@@ -4,6 +4,8 @@
 // Anything else returns { kind: 'ignore' } before the text is stored, logged or sent anywhere.
 
 export const TRIGGER = '/darsh';
+/** Invisible mark at the end of every assistant message, so neither machine answers the other's replies. */
+export const BOT_MARK = '⁣';
 
 /** Strip the trigger; returns the rest, or null if the message isn't for Ping. */
 export function stripTrigger(text) {
@@ -62,7 +64,11 @@ export function decide(m, state) {
   }
 
   // A reply to one of the assistant's own messages counts as talking to it, no trigger needed.
+  if (typeof m.text === 'string' && m.text.endsWith(BOT_MARK)) return { kind: 'ignore' };   // the assistant's own words
   let body = stripTrigger(m.text);
+  // Owner's private chats with the assistant ("Message yourself", or an owner number's DM): everything is for it.
+  const ownerChat = isOwner && !String(m.chatId || '').endsWith('@g.us') && (m.inSelfChat || !m.fromMe);
+  if (body === null && ownerChat && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null && m.replyToBot && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null) return { kind: 'ignore' };               // privacy: never look further
 
@@ -90,4 +96,4 @@ export const HELP = `Commands (owner only)
 /darsh dev <change>: edit my own code (asks you first, tests, then restarts)
 Ask naturally for reminders or scheduled messages, e.g. /darsh remind me at 7am to call mom
 In this chat: y<id> approves a request, n<id> ignores it.
-Only messages starting with /darsh are ever read.`;
+Your own chats with me need no /darsh. Elsewhere, only /darsh messages and replies to me are read.`;
