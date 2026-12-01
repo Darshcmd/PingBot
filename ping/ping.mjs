@@ -383,11 +383,10 @@ async function start() {
       recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
     }
   };
-  // Notifications go to the linked account's own chat and to every extra owner number.
+  // System notes go ONLY to the linked account's own "Message yourself" chat, never to any other number.
   const toSelf = async (text) => {
     if (!selfJid()) return;
     await sendRaw(selfJid(), text);
-    for (const o of state.owners || []) await sendRaw(o + '@s.whatsapp.net', text).catch(() => {});
   };
   const send = async (jid, text, quoted) => {
     const guard = guardOutgoingSend({ to: jid, text, selfIds: ownSelfIds() });
