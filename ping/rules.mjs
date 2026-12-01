@@ -20,6 +20,33 @@ export function digits(s) {
   return String(s ?? '').split('@')[0].split(':')[0].replace(/\D/g, '');
 }
 
+/** Key for per-chat thread context: group JID for groups, normalized peer number for DMs. */
+export function chatKey(chatId, senderNumber) {
+  return chatId?.endsWith('@g.us') ? chatId : (digits(senderNumber) || chatId);
+}
+
+const EMOJI_RE = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u;
+const GRAPHEME = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+function firstEmoji(s) {
+  const clean = String(s || '').trim();
+  if (!clean || !EMOJI_RE.test(clean) || /[a-z]{2,}/i.test(clean)) return null;
+  for (const { segment } of GRAPHEME.segment(clean)) {
+    if (EMOJI_RE.test(segment)) return segment;
+  }
+  return null;
+}
+
+/** Extract an optional [react:EMOJI] prefix or suffix from an assistant reply. */
+export function parseReaction(text) {
+  const s = String(text ?? '').trim();
+  const pre = s.match(/^\[react:\s*([^\]]+)\]\s*([\s\S]*)$/i);
+  if (pre) return { reaction: firstEmoji(pre[1]), text: pre[2].trim() };
+  const suf = s.match(/^([\s\S]*?)\s*\[react:\s*([^\]]+)\]$/i);
+  if (suf) return { reaction: firstEmoji(suf[2]), text: suf[1].trim() };
+  return { reaction: null, text: s };
+}
+
 /**
  * Decide what to do with one incoming message.
  * m = { text, fromMe, inSelfChat, senderNumber, senderName, chatId }
@@ -34,7 +61,9 @@ export function decide(m, state) {
     if (a) return { kind: /^y/i.test(a[1]) ? 'approve' : 'deny', id: Number(a[2]) };
   }
 
-  const body = stripTrigger(m.text);
+  // A reply to one of the assistant's own messages counts as talking to it, no trigger needed.
+  let body = stripTrigger(m.text);
+  if (body === null && m.replyToBot && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null) return { kind: 'ignore' };               // privacy: never look further
 
   if (isOwner) {

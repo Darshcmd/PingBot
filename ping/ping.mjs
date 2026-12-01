@@ -10,14 +10,14 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { merge, markDeleted, newId } from './sync-state.mjs';
-import { decide, digits, HELP, stripTrigger } from './rules.mjs';
+import { decide, digits, HELP, stripTrigger, chatKey, parseReaction } from './rules.mjs';
 
 // The encryption library prints session internals (including private keys) via console.info/warn/error.
 // Never let those reach the log files.
 const SECRETISH = /session|prekey|privKey|rootKey|chainKey|SessionEntry|ephemeral/i;
 console.info = () => {}; console.debug = () => {};
 for (const k of ['warn', 'error']) { const orig = console[k]; console[k] = (...a) => { if (a.some(x => SECRETISH.test(typeof x === 'string' ? x : '') || (x && typeof x === 'object' && !(x instanceof Error)))) return; orig(...a); }; }
-import { OWNER_TOOL_SPECS, OWNER_NOTE, parseWhen, addJob, describeJobs, takeDue, fmt, devMessages, parseDevReply, applyDev, diffStat, undoLastDev } from './owner.mjs';
+import { OWNER_TOOL_SPECS, OWNER_NOTE, parseWhen, addJob, describeJobs, takeDue, fmt, devMessages, parseDevReply, applyDev, diffStat, undoLastDev, findReactionTarget } from './owner.mjs';
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const STATE_FILE = path.join(DIR, 'state.json');
@@ -37,11 +37,11 @@ const MODEL = process.env.PING_MODEL || 'group/coder';
 const INSTANCE = Number(process.env.PING_INSTANCE || 1);
 const ROLE = process.env.PING_ROLE || 'primary';
 const STANDBY_DELAY = Number(process.env.PING_STANDBY_DELAY || 30_000);
-const HISTORY_TURNS = 6;                    // per person, in memory only, /darsh messages only
+const HISTORY_TURNS = 10;                   // per chat, in memory only, /darsh messages only
 const RATE_PER_HOUR = 30;                   // per non-owner person
 
 // Personality lives in personality.md: edit it any time; it's re-read on every request.
-const personality = () => { try { return fs.readFileSync(path.join(DIR, 'personality.md'), 'utf8'); } catch { return "You are Darsh's assistant. Be brief."; } };
+const personality = () => { try { return fs.readFileSync(path.join(DIR, 'personality.md'), 'utf8'); } catch { return "You are Darsh's assistant. Be brief. Match the user's tone and use this chat's context."; } };
 const log = (...a) => console.log(new Date().toISOString(), ...a);   // never logs message text
 
 // ---- state (allowed people, pending requests): no message history is persisted ----
@@ -68,22 +68,36 @@ function recordOutgoing(msg) {
   const text = mm.conversation ?? inner.text ?? inner.caption ?? '';
   const tokens = String(text).match(/#\d+|\+\d{8,}/g) || [];
   const hashes = [msg.key.remoteJid, msg.key.remoteJidAlt].filter(Boolean).map(c => hashOut(c, text));
-  seen.push({ at: Date.now(), quote: inner.contextInfo?.stanzaId, tokens, hashes });
+  seen.push({ at: Date.now(), quote: inner.contextInfo?.stanzaId || mm.reactionMessage?.key?.id, tokens, hashes });
   while (seen.length && Date.now() - seen[0].at > 15 * 60_000) seen.shift();
 }
 const sawQuote = (id, since) => seen.some(x => x.at >= since && x.quote === id);
 const sawToken = (tok, since) => seen.some(x => x.at >= since && x.tokens.includes(tok));
 const sawSend = (chat, text, since) => seen.some(x => x.at >= since && x.hashes.includes(hashOut(chat, text)));
 
-const history = new Map();                  // number -> [{role, content}] (RAM only)
+const history = new Map();                  // chatKey -> [{role, content}] (RAM only)
 const rate = new Map();                     // number -> [timestamps]
-const sentIds = new Set();                  // our own outgoing messages, to avoid loops
+// Ids of the assistant's own messages (ids only, no text), kept on disk so replies to them work after a restart.
+const SENT_FILE = new URL('./sent-ids.json', import.meta.url);
+const sentIds = new Set((() => { try { return JSON.parse(fs.readFileSync(SENT_FILE, 'utf8')); } catch { return []; } })());
+const _add = sentIds.add.bind(sentIds);
+sentIds.add = (id) => { _add(id); const all = [...sentIds].slice(-2000); try { fs.writeFileSync(SENT_FILE, JSON.stringify(all)); } catch {} return sentIds; };
+const recentKeys = new Map();               // chatId -> [{ key, senderName, senderNumber, fromMe, isAssistant }] (RAM only, no text)
 const pendingMsgs = new Map();              // request id -> original /darsh message (RAM only, for its attachment)
 const pendingDev = new Map();               // request id -> proposed code change (RAM only)
 let retries = 0;                            // reconnect backoff counter
-let live = null;                            // { send, toSelf } for the current connection
+let live = null;                            // { send, react, toSelf } for the current connection
 
-const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a tool runs, reply with at most one short line, or nothing.`;
+const recordKey = (chatId, entry) => {
+  if (!chatId || !entry?.key?.id) return;
+  const list = recentKeys.get(chatId) || [];
+  if (list.some(x => x.key.id === entry.key.id)) return;
+  list.push(entry);
+  if (list.length > 30) list.shift();
+  recentKeys.set(chatId, list);
+};
+
+const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a tool runs, reply with at most one short line, or nothing.\n\nTo add a genuine emoji reaction to the user's message, prefix your reply with [react:EMOJI] (one emoji, e.g. [react:😂] That's too good, or [react:❤️] alone to just react). Only react when it truly fits the tone and emotion, never forced or on every message.`;
 
 
 // Call the primary gateway; if it's unreachable (Mac asleep / offline), use the fallback.
@@ -117,7 +131,8 @@ async function chat(body, timeoutMs, opts = {}) {
 
 // attachment = { kind: 'text', name, text } | { kind: 'image', dataUrl } (only from /darsh messages)
 async function ask(number, question, attachment, ctx = {}) {
-  const h = history.get(number) || [];
+  const thread = ctx.threadId || ctx.chatId || number;
+  const h = history.get(thread) || [];
   let userContent = question || 'See the attachment.';
   if (attachment?.kind === 'text') userContent = `${userContent}\n\n[Attached file: ${attachment.name}]\n${attachment.text}`;
   const userMsg = attachment?.kind === 'image'
@@ -148,11 +163,12 @@ async function ask(number, question, attachment, ctx = {}) {
       }
       continue;
     }
-    const answer = (msg.content || '').trim().replace(/^\/darsh\b\s*/i, ''); // never echo the trigger (loop guard)
-    log('reply', files.length ? `with ${files.length} file(s)` : 'text only');
-    const summary = typeof userContent === 'string' ? userContent.slice(0, 2000) : question;
-    history.set(number, [...h, { role: 'user', content: summary }, { role: 'assistant', content: answer || '(sent a file)' }].slice(-HISTORY_TURNS * 2));
-    return { text: answer, files };
+    const rawAnswer = (msg.content || '').trim().replace(/^\/darsh\b\s*/i, ''); // never echo the trigger (loop guard)
+    const { reaction, text: answer } = parseReaction(rawAnswer);
+    log('reply', files.length ? `with ${files.length} file(s)` : reaction ? 'with reaction' : 'text only');
+    const summary = typeof userContent === 'string' ? userContent.slice(0, 2000) : (question || 'See the attachment.');
+    history.set(thread, [...h, { role: 'user', content: summary }, { role: 'assistant', content: answer || (reaction ? `(reacted ${reaction})` : '(sent a file)') }].slice(-HISTORY_TURNS * 2));
+    return { text: answer, files, reaction };
   }
   return { text: files.length ? '' : 'That took too many steps. Try asking more simply.', files };
 }
@@ -179,7 +195,7 @@ async function ownerTool(name, args, ctx) {
         const a = Object.entries(state.allowed).map(([n, v]) => `${v.name || ''} +${n}`.trim());
         return { note: `Can use the assistant: ${a.join(', ') || 'nobody yet'}. Owners: you${(state.owners || []).map(o => ', +' + o).join('')}.${state.paused ? ' Paused for others.' : ''}` };
       }
-      case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); return { note: 'Paused for everyone except owners.' };
+      case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); return { note: 'Paused for everyone except you.' };
       case 'resume': state.paused = false; state.pausedAt = Date.now(); save(); return { note: 'Resumed.' };
       case 'allow': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.allowed[num] = { name: named?.[0] || '', since: new Date().toISOString() }; save(); return { note: `+${num} can now use the assistant.` };
@@ -206,6 +222,20 @@ async function ownerTool(name, args, ctx) {
     if ((state.jobs || []).some(j => j.id === Number(args.id))) markDeleted(state, 'job', Number(args.id));
     state.jobs = (state.jobs || []).filter(j => j.id !== Number(args.id)); save();
     return { note: state.jobs.length < before ? `Cancelled #${args.id}.` : `No scheduled item #${args.id}.` };
+  }
+  if (name === 'react_message') {
+    if (typeof args.emoji !== 'string') return { note: 'Need an emoji to react with.' };
+    const key = findReactionTarget(recentKeys.get(ctx.chatId) || [], {
+      target: args.target,
+      currentMsgId: ctx.msgKey?.id,
+      currentKey: ctx.msgKey,
+      quoted: ctx.quoted,
+      contacts: state.contacts,
+      allowed: state.allowed,
+    });
+    if (!key) return { note: 'Could not find that message in recent chat history. Try replying to the message with /darsh.' };
+    await live?.react(ctx.chatId, key, args.emoji);
+    return { note: args.emoji ? `Reacted with ${args.emoji}.` : 'Reaction removed.' };
   }
   const at = parseWhen(args.when);
   if (name === 'schedule_reminder') {
@@ -319,19 +349,30 @@ async function start() {
   });
   sock.ev.on('creds.update', saveCreds);
 
+  const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
   const send = async (jid, text, quoted) => {
     const m = await sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
-    if (m?.key?.id) sentIds.add(m.key.id);
+    if (m?.key?.id) {
+      sentIds.add(m.key.id);
+      recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
+    }
   };
   const deliver = async (jid, res, quoted) => {
+    if (res.reaction && quoted?.key) await react(jid, quoted.key, res.reaction).catch(() => {});
     for (const f of res.files || []) {
       const content = f.kind === 'image' ? { image: f.buffer, mimetype: f.mimetype } : { document: f.buffer, mimetype: f.mimetype, fileName: f.fileName };
       const m = await sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
-      if (m?.key?.id) sentIds.add(m.key.id);
+      if (m?.key?.id) {
+        sentIds.add(m.key.id);
+        recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
+      }
     }
     if (res.text) await send(jid, res.text, quoted);
   };
-  const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
+  const react = async (jid, key, emoji) => {
+    const m = await sock.sendMessage(jid, { react: { text: emoji, key } });
+    if (m?.key?.id) sentIds.add(m.key.id);
+  };
   // Notifications go to the linked account's own chat and to every extra owner number.
   const toSelf = async (text) => {
     if (!selfJid()) return;
@@ -361,10 +402,10 @@ async function start() {
             await toSelf(`${p.name} (+${p.number}) approved. Answering them now.`);
             const orig = pendingMsgs.get(id); pendingMsgs.delete(id);
             const att = orig ? await readAttachment(orig).catch(() => null) : null;
-            const res = await ask(p.number, p.question, att).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number) }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
             await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/darsh ' + p.question } });
               }
-  live = { send: (jid, text) => send(jid, text), toSelf, approve: handleApproval, selfJid };
+  live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid };
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
     if (qr) {
@@ -412,7 +453,17 @@ async function start() {
           const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(senderJid).catch(() => null);
           if (pn) senderJid = pn; else log('could not map an anonymous id to a number');
         }
-        const m = { text, fromMe, inSelfChat, senderNumber: digits(senderJid), senderName: msg.pushName, chatId };
+        // Keep only message keys and sender metadata in RAM (never message text) so the owner can target reactions.
+        if (!mm.reactionMessage && !mm.protocolMessage && !Object.keys(mm).every(k => k === 'senderKeyDistributionMessage' || k === 'messageContextInfo')) {
+          recordKey(chatId, { key: msg.key, senderName: fromMe ? '' : (msg.pushName || ''), senderNumber: fromMe ? digits(selfJid()) : digits(senderJid), fromMe, isAssistant: false });
+        }
+        const replyTo = (mm.extendedTextMessage || mm.imageMessage || mm.documentMessage || mm.documentWithCaptionMessage?.message?.documentMessage)?.contextInfo?.stanzaId;
+        const replyToBot = !!replyTo && sentIds.has(replyTo);
+        if (replyToBot && senderJid?.endsWith('@lid')) {
+          const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(senderJid).catch(() => null);
+          if (pn) senderJid = pn;
+        }
+        const m = { text, fromMe, inSelfChat, replyToBot, senderNumber: digits(senderJid), senderName: msg.pushName, chatId };
 
         const d = decide(m, state);                     // privacy gate: non-/darsh stops here
         if (d.kind === 'ignore') continue;
@@ -459,9 +510,20 @@ async function start() {
               const who = d.owner ? 'owner' : m.senderNumber;
               if (!d.owner && !underRate(who)) { await send(chatId, `Too many messages. Try again later.`, msg); break; }
               await sock.sendPresenceUpdate('composing', chatId).catch(() => {});
-              const att = await readAttachment(msg).catch(e => ({ kind: 'text', name: 'file', text: `(Couldn't read the file: ${e.message})` }));
-              const res = await ask(who, d.question, att, { chatId }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
-              await deliver(chatId, res, msg);
+              try {
+                const att = await readAttachment(msg).catch(e => ({ kind: 'text', name: 'file', text: `(Couldn't read the file: ${e.message})` }));
+                const ci = mm.extendedTextMessage?.contextInfo || mm.imageMessage?.contextInfo || mm.documentMessage?.contextInfo
+                  || mm.documentWithCaptionMessage?.message?.documentMessage?.contextInfo;
+                const qp = ci?.participant;
+                const quoted = ci?.stanzaId ? {
+                  stanzaId: ci.stanzaId,
+                  key: { remoteJid: chatId, id: ci.stanzaId, fromMe: qp ? ownNums.includes(digits(qp)) : false, ...(isGroup && qp ? { participant: qp } : {}) },
+                } : null;
+                const res = await ask(who, d.question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+                await deliver(chatId, res, msg);
+              } finally {
+                await sock.sendPresenceUpdate('paused', chatId).catch(() => {});
+              }
               break;
             }
           }
