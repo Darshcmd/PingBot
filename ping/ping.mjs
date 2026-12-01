@@ -96,10 +96,19 @@ async function chat(body, timeoutMs, opts = {}) {
   };
   if (!FALLBACK || opts.primaryOnly || Date.now() > primaryDownUntil) {
     try {
-      const out = await tryOne(GATEWAY, GATEWAY_KEY, body.model, FALLBACK ? Math.min(timeoutMs, 120_000) : timeoutMs);
+      // Normal chat gives the main gateway 2 minutes before trying the backup; code changes get the full time.
+      const out = await tryOne(GATEWAY, GATEWAY_KEY, body.model, FALLBACK && !opts.primaryOnly ? Math.min(timeoutMs, 120_000) : timeoutMs);
       if (out.r.status < 500 || !FALLBACK) return { ...out, via: 'primary' };
-    } catch (e) { if (!FALLBACK || opts.primaryOnly) throw opts.primaryOnly ? new Error('code changes need the strong model on the Mac, and the Mac is not reachable right now') : e; }
-    if (opts.primaryOnly) throw new Error('code changes need the strong model on the Mac, and it did not answer');
+      if (opts.primaryOnly) throw new Error(`the strong model returned an error (${out.j?.error?.message || 'HTTP ' + out.r.status})`);
+    } catch (e) {
+      if (opts.primaryOnly) {
+        if (/strong model returned/.test(e.message)) throw e;
+        const timedOut = e.name === 'TimeoutError' || /timeout|aborted/i.test(e.message);
+        throw new Error(ROLE === 'standby' && !timedOut ? 'the laptop is not reachable right now'
+          : timedOut ? 'the strong model took too long; try a smaller change' : `could not reach the strong model (${e.message})`);
+      }
+      if (!FALLBACK) throw e;
+    }
     primaryDownUntil = Date.now() + 120_000;           // don't retry the primary for 2 minutes
     log('primary gateway unavailable: using fallback');
   }
@@ -255,7 +264,7 @@ async function startDev(instruction, quiet = false) {
   if (!instruction || !live) return;
   if (!quiet) await live.toSelf('Working on that change now (strong model, then tests).');
   const change = await proposeDev(instruction).catch(e => ({ error: e.message }));
-  if (change.error && ROLE === 'standby' && /not reachable|did not answer/.test(change.error)) {
+  if (change.error && ROLE === 'standby' && /not reachable/.test(change.error)) {
     const id = newId(state, INSTANCE);
     state.devQueue = { ...(state.devQueue || {}), [id]: { instruction, at: Date.now() } }; save();
     await live.toSelf(`Your laptop is off or out of reach, and code changes need its strong model. Queued as #${id}: the laptop will make this change as soon as it syncs with me.`);
