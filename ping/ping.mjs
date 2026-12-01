@@ -460,6 +460,16 @@ async function start() {
   live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid, selfIds: ownSelfIds };
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+    // Linking by code instead of QR: put the bot number in a file named pair-number, then restart.
+    const pairFile = path.join(DIR, 'pair-number');
+    if (qr && fs.existsSync(pairFile) && !sock._pairAsked) {
+      sock._pairAsked = true;
+      try {
+        const code = await sock.requestPairingCode(digits(fs.readFileSync(pairFile, 'utf8')));
+        fs.writeFileSync(path.join(DIR, 'pair-code.txt'), code + '\n', { mode: 0o600 });
+        log('pairing code ready in pair-code.txt');
+      } catch (e) { log('pairing code failed:', e.message); }
+    }
     if (qr) {
       const png = path.join(DIR, 'link-whatsapp.png');
       await QRCode.toFile(png, qr, { width: 420 });
@@ -468,6 +478,7 @@ async function start() {
     }
     if (connection === 'open') {
       retries = 0;
+      for (const f of ['pair-number', 'pair-code.txt']) fs.rmSync(path.join(DIR, f), { force: true });
       fs.rmSync(path.join(DIR, 'link-whatsapp.png'), { force: true });
       log('connected as', digits(sock.user.id).slice(0, 4) + '…');
     }

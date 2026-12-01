@@ -58,7 +58,7 @@ try {
   if (!ssh('test -d $PREFIX/var/service/tunnel && echo yes || echo no').includes('yes')) {
     const P = path.join(os.homedir(), 'ai-gateway/phone');
     ssh('command -v cloudflared >/dev/null || (yes | pkg install -y cloudflared >/dev/null 2>&1)');
-    ssh('umask 077; cat > ~/ai-gateway/phone/.tunnel-topic', TOPIC + '\n');
+    ssh('mkdir -p ~/ai-gateway/phone; umask 077; cat > ~/ai-gateway/phone/.tunnel-topic', TOPIC + '\n');
     for (const [f, svc] of [['tunnel-run.sh', 'tunnel'], ['tunnel-repost.sh', 'tunnel-repost']])
       ssh(`mkdir -p $PREFIX/var/service/${svc}/log && cat > $PREFIX/var/service/${svc}/run && chmod +x $PREFIX/var/service/${svc}/run && ln -sf $PREFIX/share/termux-services/svlogger $PREFIX/var/service/${svc}/log/run 2>/dev/null; true`, fs.readFileSync(path.join(P, f), 'utf8'));
     ssh('export SVDIR=$PREFIX/var/service; sleep 6; sv up tunnel tunnel-repost >/dev/null 2>&1; true');
