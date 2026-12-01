@@ -14,8 +14,14 @@ export const OWNER_TOOL_SPECS = [
       name: 'schedule_message', description: 'Send a WhatsApp message from the owner at a later time. The owner must confirm it first.',
       parameters: { type: 'object', properties: {
         when: { type: 'string', description: 'Exact local date-time, ISO 8601 with offset' },
-        to: { type: 'string', description: '"this_chat" for the chat the owner is typing in, or a phone number with country code' },
+        to: { type: 'string', description: '"this_chat" for the chat the owner is typing in, a saved contact name, or a phone number with country code' },
         text: { type: 'string', description: 'The exact message to send' } }, required: ['when', 'to', 'text'] } } },
+  { type: 'function', function: {
+      name: 'save_contact', description: 'Save a name and phone number so messages can be scheduled by name.',
+      parameters: { type: 'object', properties: { name: { type: 'string' }, number: { type: 'string', description: 'Phone number with country code' } }, required: ['name', 'number'] } } },
+  { type: 'function', function: {
+      name: 'edit_own_code', description: "Change this assistant's own behaviour or code (owner request). Prepares a change and asks the owner to approve it.",
+      parameters: { type: 'object', properties: { instruction: { type: 'string', description: 'What to change, in plain words' } }, required: ['instruction'] } } },
   { type: 'function', function: {
       name: 'list_scheduled', description: 'List upcoming reminders and scheduled messages.', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: {
@@ -25,7 +31,9 @@ export const OWNER_TOOL_SPECS = [
 
 export const OWNER_NOTE = () => `\n\nOwner mode. Current local time: ${new Date().toString()}. ` +
   `For reminders, alarms or "message X at <time>", call schedule_reminder or schedule_message with an exact ISO time. ` +
-  `You cannot ring the phone or make calls; a reminder message is the alarm. Keep confirmations to one line.`;
+  `You cannot ring the phone or make calls; a reminder message is the alarm. ` +
+  `To message someone by name they must be saved (save_contact); if the name is unknown, ask for their number. ` +
+  `You CAN change your own code and behaviour: when the owner asks for that, call edit_own_code. Keep confirmations to one line.`;
 
 const fmt = (ms) => new Date(ms).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 

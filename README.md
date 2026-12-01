@@ -133,7 +133,8 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 | a PDF or photo with caption `/darsh summarise this` | reads it and answers |
 | `/darsh remind me at 7am to call mom` | messages you at 7:00 (your alarm, on WhatsApp) |
 | `/darsh send "happy birthday" to +91... at 12am` | drafts it, waits for your `y`, then sends on time |
-| `/darsh dev <change>` | edits its own code, asks you, runs tests, rolls back on failure |
+| `/darsh change your code so ...` | edits its own code, asks you, runs tests, rolls back on failure |
+| `/darsh save Rahul as +91...` | saves a contact so you can schedule by name |
 
 <details>
 <summary><b>Access rules</b></summary>
@@ -198,6 +199,11 @@ node ping.mjs            # scan the QR: WhatsApp → Linked devices → Link a d
 
 Defaults: gateway `http://127.0.0.1:3425/v1`, model `group/coder`.
 Override with `PING_GATEWAY` and `PING_MODEL`.
+
+**Run it 24/7 on the tablet with the Mac as the smart brain.** Set `PING_GATEWAY` to the Mac's
+Magpie over Tailscale and `PING_FALLBACK_GATEWAY` to the tablet's own FreeLLMAPI
+(`PING_FALLBACK_KEY=from-db`). Ping uses the Mac's top models while it is awake and switches to
+the free pool when it sleeps, rechecking every two minutes.
 </details>
 
 <details>

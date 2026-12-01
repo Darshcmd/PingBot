@@ -7,7 +7,7 @@ import os from 'node:os';
 const FREELLMAPI = process.env.PING_FREELLMAPI || 'http://127.0.0.1:3001/v1';
 const DB = process.env.PING_FREELLMAPI_DB || path.join(os.homedir(), 'ai-gateway/data/freeapi.db');
 
-function freellmapiKey() {
+export function freellmapiKey() {
   const db = new DatabaseSync(DB, { readOnly: true });
   try { return db.prepare("select value from settings where key='unified_api_key'").get()?.value; } finally { db.close(); }
 }

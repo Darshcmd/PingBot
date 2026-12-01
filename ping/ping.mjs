@@ -2,7 +2,7 @@
 // Privacy: every message goes through rules.decide() first; anything not starting with /darsh
 // is dropped there: never logged, stored or sent to an AI.
 import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage } from 'baileys';
-import { TOOL_SPECS, runTool } from './tools.mjs';
+import { TOOL_SPECS, runTool, freellmapiKey } from './tools.mjs';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import fs from 'node:fs';
@@ -14,7 +14,15 @@ import { OWNER_TOOL_SPECS, OWNER_NOTE, parseWhen, addJob, describeJobs, takeDue,
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const STATE_FILE = path.join(DIR, 'state.json');
 const GATEWAY = process.env.PING_GATEWAY || 'http://127.0.0.1:3425/v1/chat/completions';
-const GATEWAY_KEY = process.env.PING_GATEWAY_KEY || 'magpie';
+// Optional fallback brain (used on the tablet): tried when the primary gateway is unreachable.
+// e.g. primary = Mac's Magpie over Tailscale, fallback = the tablet's own FreeLLMAPI.
+const FALLBACK = process.env.PING_FALLBACK_GATEWAY ? {
+  url: process.env.PING_FALLBACK_GATEWAY,
+  key: process.env.PING_FALLBACK_KEY === 'from-db' ? freellmapiKey() : (process.env.PING_FALLBACK_KEY || ''),
+  model: process.env.PING_FALLBACK_MODEL || 'claude-sonnet-4-5',
+} : null;
+// PING_GATEWAY_KEY=from-db reads FreeLLMAPI's unified key from its local database (used on the tablet).
+const GATEWAY_KEY = process.env.PING_GATEWAY_KEY === 'from-db' ? freellmapiKey() : (process.env.PING_GATEWAY_KEY || 'magpie');
 const MODEL = process.env.PING_MODEL || 'group/coder';
 const HISTORY_TURNS = 6;                    // per person, in memory only, /darsh messages only
 const RATE_PER_HOUR = 30;                   // per non-owner person
@@ -38,6 +46,26 @@ let live = null;                            // { send, toSelf } for the current 
 
 const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a tool runs, reply with at most one short line, or nothing.`;
 
+
+// Call the primary gateway; if it's unreachable (Mac asleep / offline), use the fallback.
+let primaryDownUntil = 0;
+async function chat(body, timeoutMs) {
+  const tryOne = async (url, key, model, t) => {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ ...body, model }), signal: AbortSignal.timeout(t) });
+    return { r, j: await r.json().catch(() => ({})) };
+  };
+  if (!FALLBACK || Date.now() > primaryDownUntil) {
+    try {
+      const out = await tryOne(GATEWAY, GATEWAY_KEY, body.model, FALLBACK ? Math.min(timeoutMs, 120_000) : timeoutMs);
+      if (out.r.status < 500 || !FALLBACK) return { ...out, via: 'primary' };
+    } catch (e) { if (!FALLBACK) throw e; }
+    primaryDownUntil = Date.now() + 120_000;           // don't retry the primary for 2 minutes
+    log('primary gateway unavailable: using fallback');
+  }
+  return { ...(await tryOne(FALLBACK.url, FALLBACK.key, FALLBACK.model, timeoutMs)), via: 'fallback' };
+}
+
 // attachment = { kind: 'text', name, text } | { kind: 'image', dataUrl } (only from /darsh messages)
 async function ask(number, question, attachment, ctx = {}) {
   const h = history.get(number) || [];
@@ -51,13 +79,7 @@ async function ask(number, question, attachment, ctx = {}) {
   const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + (owner ? OWNER_NOTE() : '') }, ...h, userMsg];
   const files = [];
   for (let round = 0; round < 4; round++) {
-    const r = await fetch(GATEWAY, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GATEWAY_KEY}` },
-      body: JSON.stringify({ model: MODEL, messages, tools, max_tokens: 1500 }),
-      signal: AbortSignal.timeout(240_000),
-    });
-    const j = await r.json().catch(() => ({}));
+    const { r, j } = await chat({ model: MODEL, messages, tools, max_tokens: 1500 }, 240_000);
     const msg = j?.choices?.[0]?.message;
     if (!msg) throw new Error(j?.error?.message || `gateway HTTP ${r.status}`);
     if (msg.tool_calls?.length) {
@@ -78,6 +100,7 @@ async function ask(number, question, attachment, ctx = {}) {
       continue;
     }
     const answer = (msg.content || '').trim().replace(/^\/darsh\b\s*/i, ''); // never echo the trigger (loop guard)
+    log('reply', files.length ? `with ${files.length} file(s)` : 'text only');
     const summary = typeof userContent === 'string' ? userContent.slice(0, 2000) : question;
     history.set(number, [...h, { role: 'user', content: summary }, { role: 'assistant', content: answer || '(sent a file)' }].slice(-HISTORY_TURNS * 2));
     return { text: answer, files };
@@ -89,6 +112,13 @@ async function ask(number, question, attachment, ctx = {}) {
 // ---- owner tools (reminders / scheduled messages) ----
 async function ownerTool(name, args, ctx) {
   if (name === 'list_scheduled') return { note: describeJobs(state) };
+  if (name === 'save_contact') {
+    const num = digits(args.number);
+    if (num.length < 8) return { note: 'That number looks incomplete. Include the country code.' };
+    state.contacts ||= {}; state.contacts[String(args.name).trim()] = num; save();
+    return { note: `Saved ${args.name} as +${num}.` };
+  }
+  if (name === 'edit_own_code') { startDev(String(args.instruction || '')); return { note: 'Preparing the change now. I will ask the owner to approve it in their own chat.' }; }
   if (name === 'cancel_scheduled') {
     const before = (state.jobs || []).length;
     state.jobs = (state.jobs || []).filter(j => j.id !== Number(args.id)); save();
@@ -100,9 +130,13 @@ async function ownerTool(name, args, ctx) {
     return { note: `Reminder #${id} set for ${fmt(at)}.` };
   }
   if (name === 'schedule_message') {
-    const to = String(args.to || '').toLowerCase() === 'this_chat' ? ctx.chatId : (digits(args.to) ? digits(args.to) + '@s.whatsapp.net' : null);
-    if (!to) return { note: 'Need a phone number with country code, or say "this chat".' };
-    const toLabel = to === ctx.chatId ? 'this chat' : '+' + digits(to);
+    const raw = String(args.to || '').trim();
+    const contact = Object.entries(state.contacts || {}).find(([n]) => n.toLowerCase() === raw.toLowerCase())
+      || Object.entries(state.allowed || {}).map(([num, v]) => [v.name, num]).find(([n]) => n && n.toLowerCase() === raw.toLowerCase());
+    const num = contact ? digits(contact[1]) : digits(raw);
+    const to = raw.toLowerCase() === 'this_chat' ? ctx.chatId : (num.length >= 8 ? num + '@s.whatsapp.net' : null);
+    if (!to) return { note: `I don't have a number for "${raw}". Ask the owner for it, then save_contact.` };
+    const toLabel = to === ctx.chatId ? 'this chat' : contact ? `${contact[0]} (+${num})` : '+' + num;
     const id = addJob(state, { type: 'message', at, to, toLabel, text: String(args.text), status: 'awaiting' });
     state.pending[id] = { type: 'send', jobId: id }; save();
     await live?.toSelf(`*Scheduled message #${id}*\nTo ${toLabel} at ${fmt(at)}:\n“${args.text}”\n\nReply *y${id}* to confirm or *n${id}* to cancel.`);
@@ -128,13 +162,17 @@ setInterval(async () => {
 }, 20_000);
 
 // ---- self-editing (owner only, approval required) ----
+async function startDev(instruction) {
+  if (!instruction || !live) return;
+  await live.toSelf('Working on that change. This can take a few minutes.');
+  const change = await proposeDev(instruction).catch(e => ({ error: e.message }));
+  if (change.error) { await live.toSelf(`Couldn't prepare the change: ${change.error}`); return; }
+  const id = state.nextId++;
+  state.pending[id] = { type: 'dev', at: Date.now() }; pendingDev.set(id, change); save();
+  await live.toSelf(`*Code change #${id}*\n${change.summary}\nFiles: ${diffStat(DIR, change)}\n\nReply *y${id}* to apply (tests run first, auto rollback if they fail) or *n${id}* to drop.`);
+}
 async function proposeDev(instruction) {
-  const r = await fetch(GATEWAY, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GATEWAY_KEY}` },
-    body: JSON.stringify({ model: process.env.PING_DEV_MODEL || 'group/coder', messages: devMessages(DIR, instruction), max_tokens: 16000 }),
-    signal: AbortSignal.timeout(600_000),
-  });
-  const j = await r.json().catch(() => ({}));
+  const { r, j } = await chat({ model: process.env.PING_DEV_MODEL || 'group/coder', messages: devMessages(DIR, instruction), max_tokens: 16000 }, 600_000);
   const text = j?.choices?.[0]?.message?.content;
   if (!text) throw new Error(j?.error?.message || `gateway HTTP ${r.status}`);
   return parseDevReply(text);
@@ -247,12 +285,7 @@ async function start() {
             await send(chatId, `+${d.number} removed.`, msg); break;
           case 'dev': {
             if (!d.instruction) { await send(chatId, 'Say what to change: /darsh dev <change>', msg); break; }
-            await toSelf('Working on that change. This can take a few minutes.');
-            const change = await proposeDev(d.instruction).catch(e => ({ error: e.message }));
-            if (change.error) { await toSelf(`Couldn't prepare the change: ${change.error}`); break; }
-            const id = state.nextId++;
-            state.pending[id] = { type: 'dev', at: Date.now() }; pendingDev.set(id, change); save();
-            await toSelf(`*Code change #${id}*\n${change.summary}\nFiles: ${diffStat(DIR, change)}\n\nReply *y${id}* to apply (tests run first, auto rollback if they fail) or *n${id}* to drop.`);
+            startDev(d.instruction);
             break;
           }
           case 'pause': state.paused = true; save(); await send(chatId, `Paused for everyone except you.`, msg); break;
