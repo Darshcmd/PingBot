@@ -34,7 +34,7 @@ const FALLBACK = process.env.PING_FALLBACK_GATEWAY ? {
 } : null;
 // PING_GATEWAY_KEY=from-db reads FreeLLMAPI's unified key from its local database (used on the tablet).
 const GATEWAY_KEY = process.env.PING_GATEWAY_KEY === 'from-db' ? freellmapiKey() : (process.env.PING_GATEWAY_KEY || 'magpie');
-const MODEL = process.env.PING_MODEL || 'group/coder';
+const MODEL = process.env.PING_MODEL || 'group/chat';   // everyday chat: unlimited and free models first
 // Outbound guard: live keys are redacted from anything Ping sends, even with no known shape.
 registerSecret(GATEWAY_KEY === 'magpie' ? '' : GATEWAY_KEY); registerSecret(FALLBACK?.key);
 // Two machines: the Mac (instance 1, primary) answers at once; the tablet (instance 2, standby)

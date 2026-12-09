@@ -34,7 +34,7 @@
 | | |
 |---|---|
 | 🔀 **Smart failover** | Each request tries the strongest model first, then drops to the next one the moment a limit hits. You never see "quota exceeded". |
-| 🎯 **Right model, right job** | Five roles (planner, coder, fast, reviewer, chat), each with its own ordered list of models. |
+| 🎯 **Right model, right job** | Five roles (planner, coder, fast, reviewer, chat), each with its own ordered list of models. Everyday chat runs on unlimited and free models, so top-model quota is saved for real work. |
 | 🆓 **Free pool, stacked** | Google AI Studio, NVIDIA, Z.ai, Groq, Mistral, OpenRouter and more, pooled behind one key. Around 721M free tokens a month. |
 | 🧠 **Shared memory** | Every agent reads and writes the same long-term memory, so what one learns, all know. |
 | 🔌 **Shared tools** | Live library docs and browser control, plugged in once and shared by every agent. |
@@ -88,9 +88,36 @@ Point any client at the gateway and pick a role as the model name.
 |---|---|---|
 | `group/planner` | plans, architecture, specs | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → Step 5 → Nemotron Ultra → free pool |
 | `group/coder` | writing and fixing code | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → GPT-5.6 Luna → Mistral Large 4 → free pool |
-| `group/fast` | tests, lint, docs, commit messages | GPT-5.6 Luna → Nemotron Ultra → Copilot → free pool |
+| `group/fast` | tests, lint, docs, commit messages, routing | Qwen3.8 27B (Groq) → Copilot GPT-4.1 → Nemotron Ultra → Nemotron Super → GPT-5.6 Luna |
 | `group/reviewer` | code review, second opinions | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → Fusion panel |
-| `group/chat` | the WhatsApp assistant | GPT-5.6 Luna → Gemini 4 Hydrogen → Nemotron Ultra → Mistral Large 4 → free pool |
+| `group/chat` | WhatsApp and everyday chat | Copilot GPT-4.1 → Nemotron Ultra → Qwen3.8 27B → Copilot auto → GPT-5.6 Luna → Gemini 4 Hydrogen |
+
+<details>
+<summary><b>Saving the best models</b></summary>
+
+The heavy roles (planner, coder, reviewer) start with the strongest models. The everyday roles
+(chat, fast) start with models that are unlimited or have large free daily limits: Copilot
+GPT-4.1 costs no premium requests, NVIDIA allows 40 requests a minute per key, and Groq's Qwen3.8
+27B allows about 14,000 requests a day. The strong models are still in those chains, but only
+as backups. Rough monthly capacity on free plans:
+
+| Source | Limit |
+|---|---|
+| ChatGPT (Codex) free | about 1% of the monthly allowance per 60 short requests |
+| Copilot Education | unlimited base models, 200 premium requests |
+| NVIDIA | 40 requests a minute per key |
+| Free pool | around 700M tokens, spread across about 20 providers |
+</details>
+
+<details>
+<summary><b>Keeping the free pool clean</b></summary>
+
+FreeLLMAPI's catalog lists hundreds of models, and many are not worth a request: safety
+classifiers, 70M to 4B toy models, role-play fine-tunes, translation and parsing tools, and
+duplicate quantised copies. [`scripts/prune-models.mjs`](scripts/prune-models.mjs) switches them
+off as stored overrides, so catalog updates keep them off. Run it with `--dry` first to see the
+list; switch any model back on from the dashboard.
+</details>
 
 <details>
 <summary><b>What "free pool" means here</b></summary>
@@ -292,7 +319,7 @@ assets/       banner
 docs/         mac-setup · tablet-setup · lessons
 memory/       shared-memory rules for agents
 ping/         WhatsApp assistant (bot, rules, tools, extras, outbound guard, scheduling + self-edit, tests, personality)
-scripts/      aigw, provider ordering, start scripts, tablet setup
+scripts/      aigw, provider ordering, free-pool cleanup, start scripts, tablet setup
 ```
 
 ## ✦ Credits
