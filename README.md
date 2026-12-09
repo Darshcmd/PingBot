@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="Ping Bot: hand-drawn cats, one saying Ping Bot" width="100%">
+  <img src="assets/banner.jpg" alt="Ping Bot: hand-drawn cats, one saying Ping Bot" width="70%">
 </p>
 
 <h1 align="center">PingBot</h1>
