@@ -86,26 +86,20 @@ Point any client at the gateway and pick a role as the model name.
 
 | Model | Job | Tried in this order |
 |---|---|---|
-| `group/planner` | plans, architecture, specs | GPT-6 Luna → Gemini 4 Hydrogen → GPT-5.6 Luna → free pool → NVIDIA (last resort) |
-| `group/coder` | writing and fixing code | GPT-6 Luna → Gemini 4 Hydrogen → GPT-5.6 Luna → Copilot → free pool → NVIDIA (last resort) |
-| `group/fast` | tests, lint, docs, commit messages, routing | GPT-OSS 120B (Groq) → Copilot GPT-4.1 → Qwen3.8 27B → GPT-5.6 Luna |
-| `group/reviewer` | code review, second opinions | GPT-6 Luna → Gemini 4 Hydrogen → GPT-5.6 Luna → Fusion panel → NVIDIA (last resort) |
-| `group/chat` | WhatsApp and everyday chat | Copilot GPT-4.1 → GPT-OSS 120B (Groq) → Copilot auto → GPT-5.6 Luna → Gemini 4 Hydrogen |
+| `group/planner` | plans, architecture, specs | GPT-6 Luna → Gemini 4 Hydrogen (AI Studio) → GPT-5.6 Luna → free pool |
+| `group/coder` | writing and fixing code | GPT-6 Luna → Gemini 4 Hydrogen (AI Studio) → GPT-5.6 Luna → Copilot → free pool |
+| `group/fast` | tests, lint, docs, commit messages, routing | GPT-5.6 Luna → GPT-OSS 120B (Groq) → DeepSeek V4.1 Flash → Copilot GPT-4.1 |
+| `group/reviewer` | code review, second opinions | GPT-6 Luna → Gemini 4 Hydrogen (AI Studio) → GPT-5.6 Luna → Fusion panel |
+| `group/chat` | WhatsApp and everyday chat | GPT-6 Luna → GPT-5.6 Luna → Gemini 4 Hydrogen → Copilot GPT-4.1 → GPT-OSS 120B |
 
 <details>
 <summary><b>Saving the best models</b></summary>
 
-Models are ordered by three rules, in this order:
-
-1. **Quota first.** Everyday roles (chat, fast) start with models that cost nothing scarce:
-   Copilot GPT-4.1 (unlimited, no premium requests) and Groq's GPT-OSS 120B (large daily limit).
-   Limited plans such as Codex are only a backup there.
-2. **Then quality.** When two options cost the same quota, the stronger model goes first.
-3. **Then speed.** Slow providers (NVIDIA's free endpoints often take 10 to 25 seconds) sit at
-   the end of every chain, as an emergency backup only.
-
-The heavy roles (planner, coder, reviewer) are where the scarce quota is meant to go, so they
-start with the strongest models. Rough monthly capacity on free plans:
+Every role starts with the strongest model available (GPT-6 Luna), unless a cheaper model costs
+far less quota for nearly the same result. When a plan runs out, Magpie moves to the next model by
+itself. Slow providers (NVIDIA) sit at the end of every chain. Requests for retired OpenAI model
+names (`gpt-5`, `o3` and their variants) are sent to the top chain instead of failing. Account
+bridges that risk a ban are not used. Rough monthly capacity on free plans:
 
 | Source | Limit |
 |---|---|
