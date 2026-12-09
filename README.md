@@ -86,20 +86,26 @@ Point any client at the gateway and pick a role as the model name.
 
 | Model | Job | Tried in this order |
 |---|---|---|
-| `group/planner` | plans, architecture, specs | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → Step 5 → Nemotron Ultra → free pool |
-| `group/coder` | writing and fixing code | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → GPT-5.6 Luna → Mistral Large 4 → free pool |
-| `group/fast` | tests, lint, docs, commit messages, routing | Qwen3.8 27B (Groq) → Copilot GPT-4.1 → Nemotron Ultra → Nemotron Super → GPT-5.6 Luna |
-| `group/reviewer` | code review, second opinions | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → Fusion panel |
-| `group/chat` | WhatsApp and everyday chat | Copilot GPT-4.1 → Nemotron Ultra → Qwen3.8 27B → Copilot auto → GPT-5.6 Luna → Gemini 4 Hydrogen |
+| `group/planner` | plans, architecture, specs | GPT-6 Luna → Gemini 4 Hydrogen → GPT-5.6 Luna → free pool → NVIDIA (last resort) |
+| `group/coder` | writing and fixing code | GPT-6 Luna → Gemini 4 Hydrogen → GPT-5.6 Luna → Copilot → free pool → NVIDIA (last resort) |
+| `group/fast` | tests, lint, docs, commit messages, routing | GPT-OSS 120B (Groq) → Copilot GPT-4.1 → Qwen3.8 27B → GPT-5.6 Luna |
+| `group/reviewer` | code review, second opinions | GPT-6 Luna → Gemini 4 Hydrogen → GPT-5.6 Luna → Fusion panel → NVIDIA (last resort) |
+| `group/chat` | WhatsApp and everyday chat | Copilot GPT-4.1 → GPT-OSS 120B (Groq) → Copilot auto → GPT-5.6 Luna → Gemini 4 Hydrogen |
 
 <details>
 <summary><b>Saving the best models</b></summary>
 
-The heavy roles (planner, coder, reviewer) start with the strongest models. The everyday roles
-(chat, fast) start with models that are unlimited or have large free daily limits: Copilot
-GPT-4.1 costs no premium requests, NVIDIA allows 40 requests a minute per key, and Groq's Qwen3.8
-27B allows about 14,000 requests a day. The strong models are still in those chains, but only
-as backups. Rough monthly capacity on free plans:
+Models are ordered by three rules, in this order:
+
+1. **Quota first.** Everyday roles (chat, fast) start with models that cost nothing scarce:
+   Copilot GPT-4.1 (unlimited, no premium requests) and Groq's GPT-OSS 120B (large daily limit).
+   Limited plans such as Codex are only a backup there.
+2. **Then quality.** When two options cost the same quota, the stronger model goes first.
+3. **Then speed.** Slow providers (NVIDIA's free endpoints often take 10 to 25 seconds) sit at
+   the end of every chain, as an emergency backup only.
+
+The heavy roles (planner, coder, reviewer) are where the scarce quota is meant to go, so they
+start with the strongest models. Rough monthly capacity on free plans:
 
 | Source | Limit |
 |---|---|
