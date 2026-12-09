@@ -218,11 +218,46 @@ test('/darsh pause toggles; bypass is suspended while paused', () => {
   s.paused = false;
   assert.equal(decide(other('hello', '919000000005'), s).kind, 'answer');
 });
-test('pip-style formatting and bursts', () => {
-  assert.equal(whatsappify('**yes** — true'), '*yes*, true');
+test('WhatsApp formatting and bursts', () => {
+  assert.equal(whatsappify('**yes** \u2014 true'), '*yes*, true');
   assert.equal(whatsappify('see [bbc](https://bbc.com)'), 'see bbc (https://bbc.com)');
   assert.equal(whatsappify('## title'), '*title*');
   assert.equal(whatsappify('`a**b**`'), '`a**b**`');
   assert.deepEqual(splitBursts('a\n\nb\n\nc\n\nd'), ['a', 'b', 'c\n\nd']);
   assert.deepEqual(splitBursts('```\nx\n\ny\n```'), ['```\nx\n\ny\n```']);
+});
+
+// ---- outbound guard, polls, UPI, voice ----
+import { scrub, registerSecret } from './guard.mjs';
+import { makePoll, upiLink, makeUpi, makeVoice } from './extras.mjs';
+
+test('guard redacts key shapes and registered live keys', () => {
+  const fake = ['sk', 'proj', 'A'.repeat(30)].join('-');
+  assert.equal(scrub(`here ${fake} ok`).text, 'here [redacted] ok');
+  assert.ok(scrub('nvapi-' + 'x'.repeat(40)).hit);
+  assert.ok(scrub('AIza' + 'b'.repeat(35)).hit);
+  registerSecret('my-weird-live-key-123');
+  assert.equal(scrub('use my-weird-live-key-123 now').text, 'use [redacted] now');
+  assert.equal(scrub('a normal message about tokens and keys').hit, false);
+});
+
+test('poll needs a question and 2+ distinct options', () => {
+  const p = makePoll({ question: 'Pizza or biryani?', options: ['Pizza', 'Biryani', 'Pizza'] });
+  assert.deepEqual(p.poll, { name: 'Pizza or biryani?', values: ['Pizza', 'Biryani'], selectableCount: 1 });
+  assert.equal(makePoll({ question: 'q', options: ['a', 'b'], multiple: true }).poll.selectableCount, 0);
+  assert.throws(() => makePoll({ question: 'q', options: ['a'] }));
+});
+
+test('upi builds a request link only, with sane checks', async () => {
+  assert.equal(upiLink({ vpa: 'darsh@okhdfc', name: 'Darsh S', amount: 120.5, note: 'pizza split' }),
+    'upi://pay?pa=darsh%40okhdfc&cu=INR&pn=Darsh%20S&am=120.50&tn=pizza%20split');
+  assert.throws(() => upiLink({ vpa: 'not-a-vpa' }));
+  assert.throws(() => upiLink({ vpa: 'ab@okaxis', amount: 500000 }));
+  const { file } = await makeUpi({ vpa: 'a@okaxis' });
+  assert.equal(file.kind, 'image'); assert.ok(file.buffer.length > 500);
+});
+
+test('voice reply makes an opus voice note on the Mac', { skip: process.platform !== 'darwin' }, async () => {
+  const v = await makeVoice({ text: 'Hello from Ping' });
+  assert.equal(v.kind, 'voice'); assert.equal(v.buffer.subarray(0, 4).toString(), 'OggS');
 });

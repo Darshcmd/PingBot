@@ -104,7 +104,7 @@ Ask naturally for reminders or scheduled messages, e.g. /darsh remind me at 7am 
 In this chat: y<id> approves a request, n<id> ignores it.
 Your own chats with me need no /darsh. Elsewhere, only /darsh messages and replies to me are read.`;
 
-/** WhatsApp-native formatting (from pip): code stays exact; **bold** -> *bold*, # header -> *header*, [label](url) -> label (url), no em dashes. */
+/** WhatsApp-native formatting: code stays exact; **bold** -> *bold*, # header -> *header*, [label](url) -> label (url), no em dashes. */
 export function whatsappify(text) {
   const parts = String(text ?? '').split(/(```[\s\S]*?```|`[^`\n]+`)/g);
   return parts.map((seg, i) => i % 2 ? seg : seg

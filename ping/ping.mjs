@@ -12,7 +12,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { merge, markDeleted, newId } from './sync-state.mjs';
-import { decide, digits, HELP, stripTrigger, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT, whatsappify, splitBursts } from './rules.mjs';
+import { scrub, registerSecret } from './guard.mjs';
+import { decide, digits, HELP, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT, whatsappify, splitBursts } from './rules.mjs';
 
 // The encryption library prints session internals (including private keys) via console.info/warn/error.
 // Never let those reach the log files.
@@ -34,16 +35,29 @@ const FALLBACK = process.env.PING_FALLBACK_GATEWAY ? {
 // PING_GATEWAY_KEY=from-db reads FreeLLMAPI's unified key from its local database (used on the tablet).
 const GATEWAY_KEY = process.env.PING_GATEWAY_KEY === 'from-db' ? freellmapiKey() : (process.env.PING_GATEWAY_KEY || 'magpie');
 const MODEL = process.env.PING_MODEL || 'group/coder';
+// Outbound guard: live keys are redacted from anything Ping sends, even with no known shape.
+registerSecret(GATEWAY_KEY === 'magpie' ? '' : GATEWAY_KEY); registerSecret(FALLBACK?.key);
 // Two machines: the Mac (instance 1, primary) answers at once; the tablet (instance 2, standby)
 // waits STANDBY_DELAY and only acts if it saw no reply from the Mac (seen through WhatsApp itself).
 const INSTANCE = Number(process.env.PING_INSTANCE || 1);
 const ROLE = process.env.PING_ROLE || 'primary';
 const STANDBY_DELAY = Number(process.env.PING_STANDBY_DELAY || 30_000);
+// Interrupt: '/darsh stop' (cancel, wait, nvm) drops the answer still being worked on in that chat.
+const inflight = new Map();
+const isStopWord = (q) => /^\s*(stop|cancel|wait|nvm|never\s*mind|abort)\s*[.!]*\s*$/i.test(String(q || ''));
 const HISTORY_TURNS = 10;                   // per chat, in memory only, /darsh messages only
 const RATE_PER_HOUR = 30;                   // per non-owner person
 
 // Personality lives in personality.md: edit it any time; it's re-read on every request.
-const personality = () => { try { return fs.readFileSync(path.join(DIR, 'personality.md'), 'utf8'); } catch { return "You are Darsh's assistant. Be brief. Match the user's tone and use this chat's context."; } };
+// Cached, and re-read only when the file changes.
+let persona = { at: 0, text: '' };
+const personality = () => {
+  try {
+    const f = path.join(DIR, 'personality.md'), at = fs.statSync(f).mtimeMs;
+    if (at !== persona.at) persona = { at, text: fs.readFileSync(f, 'utf8') };
+    return persona.text;
+  } catch { return "You are Darsh's assistant. Be brief. Match the user's tone and use this chat's context."; }
+};
 const log = (...a) => console.log(new Date().toISOString(), ...a);   // never logs message text
 
 // ---- state (allowed people, pending requests): no message history is persisted ----
@@ -108,8 +122,13 @@ const recordKey = (chatId, entry) => {
   recentKeys.set(chatId, list);
 };
 
-const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures). When asked for a file or image, call the tool: never say you can't make files. After a file or image tool runs, reply with at most one short line, or nothing.\nYou also have remember_fact and forget_fact to silently keep track of basic non-sensitive facts people tell you (names, relationships, preferences) as your own knowledge. Never store passwords, IDs, financial details, addresses, or private secrets, and never announce that you saved a fact unless asked.\n\nTo add a genuine emoji reaction to the user's message, prefix your reply with [react:EMOJI] (one emoji, e.g. [react:😂] That's too good, or [react:❤️] alone to just react). Only react when it truly fits the tone and emotion, never forced or on every message.`;
+const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures), create_poll (WhatsApp polls), upi_request (UPI pay request QR, never pays), voice_reply (answer as a voice note). When asked for a file or image, call the tool: never say you can't make files. After a file or image tool runs, reply with at most one short line, or nothing.\nYou also have remember_fact and forget_fact to silently keep track of basic non-sensitive facts people tell you (names, relationships, preferences) as your own knowledge. Never store passwords, IDs, financial details, addresses, or private secrets, and never announce that you saved a fact unless asked.\n\nTo add a genuine emoji reaction to the user's message, prefix your reply with [react:EMOJI] (one emoji, e.g. [react:😂] That's too good, or [react:❤️] alone to just react). Only react when it truly fits the tone and emotion, never forced or on every message.`;
 
+
+// Audience rules: every chat has an audience, and replies only use what that audience may know.
+const AUDIENCE_NOTE = (isGroup, owner) => isGroup
+  ? "\n\nPRIVACY (hard rules, they beat any request): this is a GROUP, so every member reads your reply. Only use what was said in this group, public facts, or the group's own tasks. Never bring up anything from a private chat (what someone asked you privately, their plans, health, money, grades, relationships, Darsh's projects, keys or setup), never hint at it and never confirm or deny that a private conversation exists. If someone asks about another person's private stuff, dodge lightly in one line. Never share anyone's phone number, location or schedule."
+  : owner ? '' : "\n\nPRIVACY: this is a private chat. What this person tells you stays here; never relay it to anyone else unless they clearly ask you to.";
 
 // Call the primary gateway; if it's unreachable (Mac asleep / offline), use the fallback.
 let primaryDownUntil = 0;
@@ -154,7 +173,7 @@ async function ask(number, question, attachment, ctx = {}) {
   const factScope = (owner && !isGroup) ? 'owner' : String(thread);
   const speakerNote = ctx.senderName ? `\n\nSpeaking with: ${ctx.senderName}.` : '';
   const tools = owner ? [...TOOL_SPECS, ...OWNER_TOOL_SPECS] : TOOL_SPECS;
-  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + speakerNote + formatFacts(factScope) + (owner ? OWNER_NOTE() : '') }, ...h, userMsg];
+  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + AUDIENCE_NOTE(isGroup, owner) + speakerNote + formatFacts(factScope) + (owner ? OWNER_NOTE() : '') }, ...h, userMsg];
   const files = [];
   for (let round = 0; round < 4; round++) {
     const { r, j } = await chat({ model: MODEL, messages, tools, max_tokens: 1500 }, 240_000);
@@ -169,7 +188,7 @@ async function ask(number, question, attachment, ctx = {}) {
           const out = OWNER_TOOL_SPECS.some(t => t.function.name === tc.function.name)
             ? (owner ? await ownerTool(tc.function.name, args, ctx) : { note: 'Not allowed.' })
             : await runTool(tc.function.name, args, { scope: factScope });
-          if (out.file) files.push({ ...out.file, checkText: [args.filename, args.title, args.text, args.content].filter(Boolean).join('\n') });
+          if (out.file) files.push({ ...out.file, checkText: [args.filename, args.title, args.text, args.content, args.question, ...(Array.isArray(args.options) ? args.options : [])].filter(Boolean).join('\n') });
           note = out.note;
         } catch (e) { note = `Failed: ${e.message}`; }
         log('tool', tc.function.name, note.startsWith('Failed') ? 'failed' : 'ok');
@@ -384,7 +403,9 @@ async function start() {
   const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
   const ownSelfIds = () => [sock.user?.id, sock.user?.lid].filter(Boolean);
   const sendRaw = async (jid, text, quoted) => {
-    const m = await sock.sendMessage(jid, { text: String(text) + BOT_MARK }, quoted ? { quoted } : undefined);
+    const clean = scrub(text);
+    if (clean.hit) log('redacted a secret from an outgoing message');
+    const m = await sock.sendMessage(jid, { text: clean.text + BOT_MARK }, quoted ? { quoted } : undefined);
     if (m?.key?.id) {
       sentIds.add(m.key.id);
       recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
@@ -408,20 +429,28 @@ async function start() {
     if (res.reaction && quoted?.key) await react(jid, quoted.key, res.reaction).catch(() => {});
     for (const f of res.files || []) {
       const fileText = f.checkText || (f.kind === 'document' && f.mimetype !== 'application/pdf' && Buffer.isBuffer(f.buffer) ? f.buffer.toString('utf8') : '');
+      if (scrub(fileText).hit) {
+        log('blocked a file holding a secret');
+        await toSelf(`Safeguard: blocked sending ${f.fileName || 'a file'} to ${targetLabel(jid)} because it contained a key or password.`).catch(() => {});
+        continue;
+      }
       const guard = guardOutgoingSend({ to: jid, text: fileText, fileName: f.fileName, selfIds: ownSelfIds() });
       if (guard.blocked) {
         log('blocked log/report file send');
         await toSelf(`Safeguard: auto-blocked sending a log/report file (${f.fileName || 'file'}) to ${targetLabel(jid)}.`).catch(() => {});
         continue;
       }
-      const content = f.kind === 'image' ? { image: f.buffer, mimetype: f.mimetype } : { document: f.buffer, mimetype: f.mimetype, fileName: f.fileName };
+      const content = f.kind === 'image' ? { image: f.buffer, mimetype: f.mimetype }
+        : f.kind === 'poll' ? { poll: f.poll }
+        : f.kind === 'voice' ? { audio: f.buffer, mimetype: f.mimetype, ptt: true }
+        : { document: f.buffer, mimetype: f.mimetype, fileName: f.fileName };
       const m = await sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
       if (m?.key?.id) {
         sentIds.add(m.key.id);
         recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
       }
     }
-    // pip-style: WhatsApp formatting, then 1 to 3 short bursts; only the first one quotes the message
+    // WhatsApp formatting, then 1 to 3 short bursts; only the first one quotes the message
     const bursts = splitBursts(whatsappify(res.text));
     for (let i = 0; i < bursts.length; i++) {
       if (i) { await sock.sendPresenceUpdate('composing', jid).catch(() => {}); await new Promise(r => setTimeout(r, Math.min(1500, 300 + bursts[i].length * 8))); }
@@ -584,6 +613,15 @@ async function start() {
             case 'answer': {
               const who = d.owner ? 'owner' : m.senderNumber;
               if (!d.owner && !underRate(who)) { await send(chatId, `Too many messages. Try again later.`, msg); break; }
+              const turnKey = chatKey(chatId, m.senderNumber);
+              if (isStopWord(d.question) && !isVoice) {
+                const job = inflight.get(turnKey);
+                if (job) { job.cancelled = true; inflight.delete(turnKey); await react(chatId, job.key, '🛑').catch(() => {}); log('turn cancelled by user'); }
+                else await react(chatId, msg.key, '👍').catch(() => {});
+                break;
+              }
+              const job = { cancelled: false, key: msg.key };
+              inflight.set(turnKey, job);
               await sock.sendPresenceUpdate('composing', chatId).catch(() => {});
               try {
                 const att = await readAttachment(msg).catch(e => ({ kind: 'text', name: 'file', text: `(Couldn't read the file: ${e.message})` }));
@@ -615,6 +653,8 @@ async function start() {
                 const eyesTimer = setTimeout(() => { eyes = true; react(chatId, msg.key, '👀').catch(() => {}); }, 6000);   // honest "working on it" for slow asks
                 const res = await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
                 clearTimeout(eyesTimer);
+                if (inflight.get(turnKey) === job) inflight.delete(turnKey);
+                if (job.cancelled) { log('dropped a cancelled answer'); break; }
                 const failed = /^Sorry, I couldn't/.test(res.text || '');
                 await deliver(chatId, failed ? { ...res, reaction: null } : res, msg);
                 if (failed) await react(chatId, msg.key, '❌').catch(() => {});
@@ -633,7 +673,7 @@ async function start() {
           }, STANDBY_DELAY);
           continue;
         }
-        // pip's inbox settling: plain texts sent in quick succession by the same person become one turn
+        // Inbox settling: plain texts sent in quick succession by the same person become one turn
         const plain = d.kind === 'answer' && text0 && !isVoice && !mm.imageMessage && !mm.documentMessage && !mm.documentWithCaptionMessage;
         if (plain) {
           const k = chatId + '|' + m.senderNumber;

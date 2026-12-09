@@ -10,15 +10,20 @@ const KNOWLEDGE_FILE = path.join(DIR, 'knowledge.json');
 const FREELLMAPI = process.env.PING_FREELLMAPI || 'http://127.0.0.1:3001/v1';
 const DB = process.env.PING_FREELLMAPI_DB || path.join(os.homedir(), 'ai-gateway/data/freeapi.db');
 
+// Cached for 10 minutes so each image or voice note doesn't reopen the database.
+let keyCache = { at: 0, v: '' };
 export function freellmapiKey() {
+  if (keyCache.v && Date.now() - keyCache.at < 600_000) return keyCache.v;
   const db = new DatabaseSync(DB, { readOnly: true });
-  try { return db.prepare("select value from settings where key='unified_api_key'").get()?.value; } finally { db.close(); }
+  try { keyCache = { at: Date.now(), v: db.prepare("select value from settings where key='unified_api_key'").get()?.value }; return keyCache.v; } finally { db.close(); }
 }
 const safeName = (n, ext) => (String(n || 'file').replace(/[^\w.\- ]+/g, '').trim().slice(0, 60) || 'file').replace(new RegExp(`\\.${ext}$`, 'i'), '') + '.' + ext;
 
 import { WEB_TOOL_SPECS, runWebTool } from "./web.mjs";
+import { EXTRA_TOOL_SPECS, runExtraTool } from "./extras.mjs";
 export const TOOL_SPECS = [
   ...WEB_TOOL_SPECS,
+  ...EXTRA_TOOL_SPECS,
   { type: 'function', function: {
       name: 'create_pdf', description: 'Create a PDF document and send it to the user.',
       parameters: { type: 'object', properties: {
@@ -151,6 +156,7 @@ export async function makeImage({ prompt }) {
 
 export async function runTool(name, args, ctx = {}) {
   const w = await runWebTool(name, args).catch(e => ({ note: `Could not get that: ${e.message}` })); if (w) return w;
+  const x = await runExtraTool(name, args); if (x) return x;
   if (name === 'create_pdf') return { file: await makePdf(args), note: 'PDF created and sent.' };
   if (name === 'create_file') return { file: makeFile(args), note: 'File created and sent.' };
   if (name === 'generate_image') return { file: await makeImage(args), note: 'Image generated and sent.' };

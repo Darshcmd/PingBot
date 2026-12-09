@@ -12,7 +12,7 @@ const DIR = path.dirname(new URL(import.meta.url).pathname);
 // Machine-specific details live in sync.local.json (never committed): {"tabletIp": "...", "tabletUser": "..."}
 const LOCAL = (() => { try { return JSON.parse(fs.readFileSync(path.join(DIR, 'sync.local.json'), 'utf8')); } catch { return {}; } })();
 const TAB = process.env.TABLET_IP || LOCAL.tabletIp;
-const TAB_USER = process.env.TABLET_USER || LOCAL.tabletUser || 'u0_a165';
+const TAB_USER = process.env.TABLET_USER || LOCAL.tabletUser || '';
 if (!TAB) { console.log('sync: set TABLET_IP or sync.local.json'); process.exit(0); }
 const KEY = path.join(os.homedir(), 'ai-gateway/phone/tablet_ssh_key');
 const REMOTE_DIR = '/data/data/com.termux/files/home/ai-gateway/ping';

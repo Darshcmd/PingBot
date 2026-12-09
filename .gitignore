@@ -19,3 +19,10 @@ ping/ping.env
 ping/sync.local.json
 ping/*.env
 ping/.logs-wiped
+ping/knowledge.json
+ping/sent-ids.json
+ping/.tablet-*
+ping/.tunnel-topic
+node_modules/
+*.log
+*.bak

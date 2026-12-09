@@ -34,11 +34,12 @@
 | | |
 |---|---|
 | 🔀 **Smart failover** | Each request tries the strongest model first, then drops to the next one the moment a limit hits. You never see "quota exceeded". |
-| 🎯 **Right model, right job** | Four roles (planner, coder, fast, reviewer), each with its own ordered list of models. |
+| 🎯 **Right model, right job** | Five roles (planner, coder, fast, reviewer, chat), each with its own ordered list of models. |
 | 🆓 **Free pool, stacked** | Google AI Studio, NVIDIA, Z.ai, Groq, Mistral, OpenRouter and more, pooled behind one key. Around 721M free tokens a month. |
 | 🧠 **Shared memory** | Every agent reads and writes the same long-term memory, so what one learns, all know. |
 | 🔌 **Shared tools** | Live library docs and browser control, plugged in once and shared by every agent. |
-| 📱 **WhatsApp assistant** | Ask with `/darsh` from any chat. It writes answers, PDFs, files and images, and reads what you send it. |
+| 📱 **WhatsApp assistant** | Ask with `/darsh` from any chat. It answers in short texts or voice notes, makes PDFs, images, polls and UPI requests, and reads what you send it. |
+| 🔒 **Leak-proof by design** | Every outgoing message and file is scanned; keys and passwords are redacted before they can leave. |
 | 🔋 **24/7 on old hardware** | The free pool runs on a 2017 Android tablet, reachable from anywhere over a private network. |
 
 Built from two existing open-source projects, compiled from source, no Docker:
@@ -54,8 +55,9 @@ flowchart TD
     A["Codex · Cline · any OpenAI client"] -->|model = group/role| M
     W["WhatsApp: /darsh ..."] --> P["Ping bot"] --> M
     M["Magpie gateway<br/>roles · failover · MCP hub · memory"]
-    M --> S1["Antigravity<br/>Claude Opus 4.6 · Sonnet 4.6 · Gemini 4"]
-    M --> S2["ChatGPT · Copilot"]
+    M --> S1["ChatGPT (Codex)<br/>GPT-6 Luna · GPT-5.6 Luna"]
+    M --> S2["Antigravity · Copilot<br/>Gemini 4 Hydrogen"]
+    M --> S3["NVIDIA<br/>Kimi K3.1 Pro · Step 5 · Nemotron Ultra · Mistral Large 4"]
     M --> F1["FreeLLMAPI on the Mac"]
     M -.Tailscale.-> F2["FreeLLMAPI on the tablet (24/7)"]
     F1 --> FP["Google · NVIDIA · Z.ai · Groq · Mistral · OpenRouter"]
@@ -84,10 +86,11 @@ Point any client at the gateway and pick a role as the model name.
 
 | Model | Job | Tried in this order |
 |---|---|---|
-| `group/planner` | plans, architecture, specs | Opus 4.6 → Gemini 4 Hydrogen → ChatGPT → Copilot → free pool |
-| `group/coder` | writing and fixing code | Sonnet 4.6 → Gemini Flash → Copilot → free pool |
-| `group/fast` | tests, lint, docs, commit messages | free small models → Gemini Flash → Copilot |
-| `group/reviewer` | code review, second opinions | Gemini 4 Hydrogen → Opus 4.6 → ChatGPT → Fusion panel |
+| `group/planner` | plans, architecture, specs | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → Step 5 → Nemotron Ultra → free pool |
+| `group/coder` | writing and fixing code | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → GPT-5.6 Luna → Mistral Large 4 → free pool |
+| `group/fast` | tests, lint, docs, commit messages | GPT-5.6 Luna → Nemotron Ultra → Copilot → free pool |
+| `group/reviewer` | code review, second opinions | GPT-6 Luna → Gemini 4 Hydrogen → Kimi K3.1 Pro → Fusion panel |
+| `group/chat` | the WhatsApp assistant | GPT-5.6 Luna → Gemini 4 Hydrogen → Nemotron Ultra → Mistral Large 4 → free pool |
 
 <details>
 <summary><b>What "free pool" means here</b></summary>
@@ -127,7 +130,7 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 
 | You send | Ping does |
 |---|---|
-| `/darsh <question>` | answers in a few plain sentences |
+| `/darsh <question>` | answers in one to three short texts |
 | `/darsh make a pdf with ...` | sends a PDF |
 | `/darsh make an image of ...` | sends a generated image |
 | a PDF or photo with caption `/darsh summarise this` | reads it and answers |
@@ -135,6 +138,12 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 | `/darsh send "happy birthday" to +91... at 12am` | drafts it, waits for your `y`, then sends on time |
 | `/darsh change your code so ...` | edits its own code, asks you, runs tests, rolls back on failure |
 | `/darsh save Rahul as +91...` | saves a contact so you can schedule by name |
+| a voice note starting with `/darsh` | transcribes it and answers |
+| `/darsh send me a voice note about ...` | replies with a real WhatsApp voice note |
+| `/darsh make a poll: pizza, biryani or momos` | sends a WhatsApp poll |
+| `/darsh upi request 250 to rahul@okicici for tickets` | sends a pay link and QR (it only requests, never pays) |
+| `/darsh stop` while it is still thinking | drops that answer and reacts 🛑 |
+| a link | opens it first, so the answer already knows what it is |
 
 <details>
 <summary><b>Access rules</b></summary>
@@ -150,10 +159,20 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 <details>
 <summary><b>Personality</b></summary>
 
-Replies follow [`ping/personality.md`](ping/personality.md): short, direct sentences in the
-style of Ernest Hemingway. Plain words, concrete facts, no filler, no emojis unless you use them
-first. It answers in your language, and it says it is an automated assistant if sincerely asked.
-Edit the file any time; it is re-read on every message.
+Replies follow [`ping/personality.md`](ping/personality.md): it texts like a sharp friend on
+WhatsApp. Lowercase, answer first, one to three short bursts, WhatsApp formatting only, and it
+mirrors your language (English, Hindi, Hinglish). It reacts with a real emoji when one fits,
+shows 👀 on slow asks, and merges messages you send in quick succession into one turn.
+Edit the file any time; changes apply on the next message.
+</details>
+
+<details>
+<summary><b>Safety</b></summary>
+
+- **Secrets never leave.** Every text and file Ping sends passes an outbound guard that redacts API keys, tokens, private keys and the gateway's own live keys. A file holding a secret is blocked and the owner is told in their own chat.
+- **Every chat has an audience.** In groups, Ping only uses what was said in that group and never hints at private chats. Private chats stay private.
+- **Logs and reports** about the assistant can only be sent to the owner's own chat.
+- **Payments:** UPI requests only build a pay link and QR for a human to open; Ping never pays.
 </details>
 
 > [!WARNING]
@@ -271,7 +290,7 @@ toolchains, a 32-bit tablet, and busy free models.
 assets/       banner
 docs/         mac-setup · tablet-setup · lessons
 memory/       shared-memory rules for agents
-ping/         WhatsApp assistant (bot, rules, tools, scheduling + self-edit, tests, personality)
+ping/         WhatsApp assistant (bot, rules, tools, extras, outbound guard, scheduling + self-edit, tests, personality)
 scripts/      aigw, provider ordering, start scripts, tablet setup
 ```
 
