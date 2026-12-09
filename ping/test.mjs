@@ -227,6 +227,17 @@ test('WhatsApp formatting and bursts', () => {
   assert.deepEqual(splitBursts('```\nx\n\ny\n```'), ['```\nx\n\ny\n```']);
 });
 
+// ---- /ping goes to Orchestra, owner only ----
+test('/ping routes to Orchestra for owners only', () => {
+  const s = { allowed: { '919000000002': {} }, pending: {}, owners: [] };
+  assert.deepEqual(decide({ text: '/ping plan my week', fromMe: true, chatId: 'g@g.us' }, s), { kind: 'orchestra', text: 'plan my week' });
+  assert.deepEqual(decide({ text: '/darsh /ping plan my week', fromMe: true, chatId: 'g@g.us' }, s), { kind: 'orchestra', text: 'plan my week' });
+  assert.equal(decide({ text: 'plan my week', fromMe: true, inSelfChat: true, chatId: 'me@s.whatsapp.net' }, s).kind, 'answer');
+  assert.equal(decide({ text: '/ping plan my week', fromMe: false, senderNumber: '919000000002', chatId: 'x@s.whatsapp.net' }, s).kind, 'ignore');
+  assert.equal(decide({ text: '/darsh /ping hi', fromMe: false, senderNumber: '919000000002', chatId: 'x@s.whatsapp.net' }, s).kind, 'answer');
+  assert.equal(decide({ text: '/pingpong', fromMe: true, chatId: 'g@g.us' }, s).kind, 'ignore');
+});
+
 // ---- outbound guard, polls, UPI, voice ----
 import { scrub, registerSecret } from './guard.mjs';
 import { makePoll, upiLink, makeUpi, makeVoice } from './extras.mjs';

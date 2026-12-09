@@ -41,6 +41,7 @@ registerSecret(GATEWAY_KEY === 'magpie' ? '' : GATEWAY_KEY); registerSecret(FALL
 // waits STANDBY_DELAY and only acts if it saw no reply from the Mac (seen through WhatsApp itself).
 const INSTANCE = Number(process.env.PING_INSTANCE || 1);
 const ROLE = process.env.PING_ROLE || 'primary';
+const STUDIO = process.env.STUDIO_URL || 'http://127.0.0.1:3430';
 const STANDBY_DELAY = Number(process.env.PING_STANDBY_DELAY || 30_000);
 // Interrupt: '/darsh stop' (cancel, wait, nvm) drops the answer still being worked on in that chat.
 const inflight = new Map();
@@ -570,6 +571,7 @@ async function start() {
 
         const d = decide(m, state);                     // privacy gate: non-/darsh stops here
         if (d.kind === 'ignore') continue;
+        if (d.kind === 'orchestra' && ROLE !== 'primary') continue;   // Orchestra lives on the laptop
         log('action', d.kind);
 
         // Two machines: the item's own machine (or the primary, for new messages) acts at once;
@@ -610,6 +612,21 @@ async function start() {
               break;
             }
             case 'approve': case 'deny': await handleApproval(d.id, d.kind === 'approve'); break;
+            case 'orchestra': {
+              await react(chatId, msg.key, '📥').catch(() => {});
+              await sock.sendPresenceUpdate('composing', chatId).catch(() => {});
+              let r;
+              try {
+                const res = await fetch(`${STUDIO}/api/inbox`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: d.text }), signal: AbortSignal.timeout(240000) });
+                r = await res.json();
+                if (!res.ok) throw new Error(r.error || 'HTTP ' + res.status);
+              } catch (e) { await send(chatId, `orchestra didn't answer (${String(e.message).slice(0, 80)}). is studio running?`, msg); break; }
+              const head = `_orchestra · ${r.isNew ? 'new chat' : 'chat'}: ${String(r.title).slice(0, 50)}_`;
+              const bursts = splitBursts(whatsappify(r.error && !r.answer ? `couldn't answer: ${r.error.slice(0, 120)}` : r.answer));
+              await send(chatId, `${head}\n\n${bursts[0] || '(empty answer)'}`, msg);
+              for (const b of bursts.slice(1)) await send(chatId, b);
+              break;
+            }
             case 'answer': {
               const who = d.owner ? 'owner' : m.senderNumber;
               if (!d.owner && !underRate(who)) { await send(chatId, `Too many messages. Try again later.`, msg); break; }

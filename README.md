@@ -144,6 +144,7 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 | `/darsh upi request 250 to rahul@okicici for tickets` | sends a pay link and QR (it only requests, never pays) |
 | `/darsh stop` while it is still thinking | drops that answer and reacts 🛑 |
 | a link | opens it first, so the answer already knows what it is |
+| `/ping <text>` (owner only) | sends it to your chat app at `STUDIO_URL`: a fast model files it in the right chat (or starts one), and the answer comes back here too |
 
 <details>
 <summary><b>Access rules</b></summary>

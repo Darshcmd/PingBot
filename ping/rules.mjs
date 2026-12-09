@@ -5,6 +5,13 @@
 
 export const PAUSED_TEXT = 'Bot has been paused by darsh';
 export const TRIGGER = '/darsh';
+/** Owner-only: "/ping <text>" (or "/darsh /ping <text>") goes straight to an Orchestra chat. */
+export const ORCHESTRA_TRIGGER = '/ping';
+export function stripOrchestra(text) {
+  if (typeof text !== 'string') return null;
+  const m = text.trimStart().match(/^\/ping(?:\s+([\s\S]*))?$/i);   // "/pingpong" is not the trigger
+  return m ? (m[1] || '').trim() : null;
+}
 /** Invisible mark at the end of every assistant message, so neither machine answers the other's replies. */
 export const BOT_MARK = '⁣';
 
@@ -74,9 +81,15 @@ export function decide(m, state) {
   const n0 = digits(m.senderNumber);
   if (body === null && !isOwner && !m.fromMe && !state.paused && state.allowed?.[n0]?.bypass && !String(m.chatId || '').endsWith('@g.us') && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null && m.replyToBot && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
-  if (body === null) return { kind: 'ignore' };               // privacy: never look further
+  if (body === null) {
+    // "/ping ..." is the owner's line to Orchestra; anyone else's /ping is never read.
+    const o = isOwner ? stripOrchestra(m.text) : null;
+    return o ? { kind: 'orchestra', text: o } : { kind: 'ignore' };
+  }               // privacy: never look further
 
   if (isOwner) {
+    const o = stripOrchestra(body);
+    if (o !== null) return o ? { kind: 'orchestra', text: o } : { kind: 'answer', question: 'help', owner: true };
     if (/^(pause|stop)$/i.test(body)) return { kind: state.paused ? 'resume' : 'pause' };   // /darsh pause toggles
     if (/^(resume|unpause|start)$/i.test(body)) return { kind: 'resume' };
     const a = body.match(/^(y|yes|n|no)\s*#?(\d+)$/i);       // "/darsh y12" works from any owner number
@@ -100,6 +113,7 @@ export const HELP = `Commands (owner only)
 /darsh list: who can use it
 /darsh pause | resume: off/on for others
 /darsh dev <change>: edit my own code (asks you first, tests, then restarts)
+/ping <text>: send it to your Orchestra chats (it picks the right chat) and get the answer here
 Ask naturally for reminders or scheduled messages, e.g. /darsh remind me at 7am to call mom
 In this chat: y<id> approves a request, n<id> ignores it.
 Your own chats with me need no /darsh. Elsewhere, only /darsh messages and replies to me are read.`;
