@@ -113,6 +113,11 @@ start with the strongest models. Rough monthly capacity on free plans:
 | Copilot Education | unlimited base models, 200 premium requests |
 | NVIDIA | 40 requests a minute per key |
 | Free pool | around 700M tokens, spread across about 20 providers |
+| OpenCode Zen free models | no account or key needed; DeepSeek V4.1 Flash, MiMo V2.6 Flash and Big Pickle, all with tool calling |
+
+Some free models may use prompts to improve themselves, so OpenCode Zen sits only in the coding
+and quick-job chains as a backup. The `chat` chain, which carries WhatsApp messages, never
+uses it.
 </details>
 
 <details>
