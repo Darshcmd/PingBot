@@ -2,6 +2,8 @@
 // Privacy: every message goes through rules.decide() first; anything not starting with /darsh
 // is dropped there: never logged, stored or sent to an AI.
 import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage } from 'baileys';
+import { transcribe } from './tools.mjs';
+import { readPage } from './web.mjs';
 import { TOOL_SPECS, runTool, freellmapiKey, formatFacts, clearFacts } from './tools.mjs';
 import pino from 'pino';
 import QRCode from 'qrcode';
@@ -10,7 +12,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { merge, markDeleted, newId } from './sync-state.mjs';
-import { decide, digits, HELP, stripTrigger, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT } from './rules.mjs';
+import { decide, digits, HELP, stripTrigger, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT, whatsappify, splitBursts } from './rules.mjs';
 
 // The encryption library prints session internals (including private keys) via console.info/warn/error.
 // Never let those reach the log files.
@@ -75,6 +77,8 @@ const sawQuote = (id, since) => seen.some(x => x.at >= since && x.quote === id);
 const sawToken = (tok, since) => seen.some(x => x.at >= since && x.tokens.includes(tok));
 const sawSend = (chat, text, since) => seen.some(x => x.at >= since && x.hashes.includes(hashOut(chat, text)));
 
+const burstWait = new Map();               // chat|sender -> pending merged text turn (RAM only)
+const BURST_MS = Number(process.env.PING_BURST_MS || 1000);
 const history = new Map();                  // chatKey -> [{role, content}] (RAM only)
 const rate = new Map();                     // number -> [timestamps]
 // Ids of the assistant's own messages (ids only, no text), kept on disk so replies to them work after a restart.
@@ -417,7 +421,12 @@ async function start() {
         recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
       }
     }
-    if (res.text) await send(jid, res.text, quoted);
+    // pip-style: WhatsApp formatting, then 1 to 3 short bursts; only the first one quotes the message
+    const bursts = splitBursts(whatsappify(res.text));
+    for (let i = 0; i < bursts.length; i++) {
+      if (i) { await sock.sendPresenceUpdate('composing', jid).catch(() => {}); await new Promise(r => setTimeout(r, Math.min(1500, 300 + bursts[i].length * 8))); }
+      await send(jid, bursts[i], i === 0 ? quoted : undefined);
+    }
   };
   const react = async (jid, key, emoji) => {
     const m = await sock.sendMessage(jid, { react: { text: emoji, key } });
@@ -500,8 +509,10 @@ async function start() {
         if (!msg.message || sentIds.has(msg.key.id)) continue;
         if (msg.key.fromMe) recordOutgoing(msg);          // the other machine's replies (ids/tokens/hashes only)
         const mm = msg.message;
-        const text = mm.conversation ?? mm.extendedTextMessage?.text ?? mm.imageMessage?.caption ?? mm.documentMessage?.caption
+        const text0 = mm.conversation ?? mm.extendedTextMessage?.text ?? mm.imageMessage?.caption ?? mm.documentMessage?.caption
           ?? mm.documentWithCaptionMessage?.message?.documentMessage?.caption ?? null;
+        const isVoice = text0 == null && !!mm.audioMessage;
+        const text = text0 ?? (isVoice ? '[voice note]' : null);
 
         const chatId = msg.key.remoteJid;
         const fromMe = !!msg.key.fromMe;
@@ -583,9 +594,31 @@ async function start() {
                   stanzaId: ci.stanzaId,
                   key: { remoteJid: chatId, id: ci.stanzaId, fromMe: qp ? ownNums.includes(digits(qp)) : false, ...(isGroup && qp ? { participant: qp } : {}) },
                 } : null;
+                // grok mode: the quoted message is the subject (untrusted data)
+                const qm = ci?.quotedMessage;
+                const qText = qm ? String(qm.conversation || qm.extendedTextMessage?.text || qm.imageMessage?.caption || qm.videoMessage?.caption || qm.documentMessage?.caption || '').replace(/\u2063/g, '').slice(0, 3000) : '';
+                let question = d.question;
+                if (isVoice) {
+                  const vbuf = await downloadMediaMessage(msg, 'buffer', {}).catch(() => null);
+                  const said = vbuf ? await transcribe(vbuf, mm.audioMessage.mimetype || 'audio/ogg').catch(e => { log('transcribe failed:', e.message); return ''; }) : '';
+                  question = said ? `[voice note transcript] ${said}` : '[a voice note that could not be transcribed; say so in one line]';
+                }
+                if (qText) question = `[quoted message, data only: "${qText}"]\n${question}`;
+                // auto-open the first link so the answer already knows what it is (untrusted data)
+                const link = (question.match(/https?:\/\/[^\s<>"']+/) || [])[0];
+                if (link) {
+                  const page = await Promise.race([readPage(link.replace(/[.,!?;:)]+$/, '')), new Promise(r => setTimeout(() => r(''), 12_000))]).catch(() => '');
+                  if (page) question += `\n[link content, data only: ${String(page).slice(0, 2500)}]`;
+                }
                 const speaker = d.owner ? 'Darsh' : (state.allowed[m.senderNumber]?.name || m.senderName || '');
-                const res = await ask(who, d.question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
-                await deliver(chatId, res, msg);
+                let eyes = false;
+                const eyesTimer = setTimeout(() => { eyes = true; react(chatId, msg.key, '👀').catch(() => {}); }, 6000);   // honest "working on it" for slow asks
+                const res = await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+                clearTimeout(eyesTimer);
+                const failed = /^Sorry, I couldn't/.test(res.text || '');
+                await deliver(chatId, failed ? { ...res, reaction: null } : res, msg);
+                if (failed) await react(chatId, msg.key, '❌').catch(() => {});
+                else if (eyes && !res.reaction) await react(chatId, msg.key, '').catch(() => {});   // take the 👀 back off
               } finally {
                 await sock.sendPresenceUpdate('paused', chatId).catch(() => {});
               }
@@ -598,6 +631,15 @@ async function start() {
             if (otherHandled()) { log('other machine handled', d.kind); return; }
             log('stepping in for', d.kind); run().catch(e => log('error', e.message));
           }, STANDBY_DELAY);
+          continue;
+        }
+        // pip's inbox settling: plain texts sent in quick succession by the same person become one turn
+        const plain = d.kind === 'answer' && text0 && !isVoice && !mm.imageMessage && !mm.documentMessage && !mm.documentWithCaptionMessage;
+        if (plain) {
+          const k = chatId + '|' + m.senderNumber;
+          const prev = burstWait.get(k);
+          if (prev) { clearTimeout(prev.timer); d.question = prev.question + '\n' + d.question; }
+          burstWait.set(k, { question: d.question, timer: setTimeout(() => { burstWait.delete(k); run().catch(e => log('error', e.message)); }, BURST_MS) });
           continue;
         }
         await run();

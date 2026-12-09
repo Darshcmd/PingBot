@@ -158,3 +158,15 @@ export async function runTool(name, args, ctx = {}) {
   if (name === 'forget_fact') return { note: forgetFact(ctx.scope || 'default', args?.query, ctx.knowledgeFile).note };
   return { note: `Unknown tool ${name}` };
 }
+
+/** Speech to text through FreeLLMAPI's free whisper providers (Groq, Cloudflare). Audio stays in memory. */
+export async function transcribe(buffer, mimetype = 'audio/ogg') {
+  const ext = /mp4|m4a/.test(mimetype) ? 'm4a' : /mpeg|mp3/.test(mimetype) ? 'mp3' : 'ogg';
+  const fd = new FormData();
+  fd.append('file', new Blob([buffer], { type: mimetype.split(';')[0] }), `voice.${ext}`);
+  fd.append('model', 'whisper-large-v3');
+  const r = await fetch(`${FREELLMAPI}/audio/transcriptions`, { method: 'POST', headers: { Authorization: `Bearer ${freellmapiKey()}` }, body: fd, signal: AbortSignal.timeout(60_000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.text) throw new Error(j?.error?.message || `transcription HTTP ${r.status}`);
+  return String(j.text).trim();
+}

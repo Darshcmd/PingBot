@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decide, stripTrigger, digits, chatKey, parseReaction, BOT_MARK } from './rules.mjs';
+import { decide, stripTrigger, digits, chatKey, parseReaction, BOT_MARK, whatsappify, splitBursts } from './rules.mjs';
 import { TOOL_SPECS, rememberFact, forgetFact, loadFacts, formatFacts, clearFacts, isSensitiveFact, runTool } from './tools.mjs';
 
 const st = () => ({ allowed: { '919000000001': { name: 'Rahul' } }, pending: {}, paused: false });
@@ -217,4 +217,12 @@ test('/darsh pause toggles; bypass is suspended while paused', () => {
   assert.equal(decide(other('/darsh hello', '919000000005'), s).kind, 'paused_notice');
   s.paused = false;
   assert.equal(decide(other('hello', '919000000005'), s).kind, 'answer');
+});
+test('pip-style formatting and bursts', () => {
+  assert.equal(whatsappify('**yes** — true'), '*yes*, true');
+  assert.equal(whatsappify('see [bbc](https://bbc.com)'), 'see bbc (https://bbc.com)');
+  assert.equal(whatsappify('## title'), '*title*');
+  assert.equal(whatsappify('`a**b**`'), '`a**b**`');
+  assert.deepEqual(splitBursts('a\n\nb\n\nc\n\nd'), ['a', 'b', 'c\n\nd']);
+  assert.deepEqual(splitBursts('```\nx\n\ny\n```'), ['```\nx\n\ny\n```']);
 });

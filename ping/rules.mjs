@@ -103,3 +103,24 @@ export const HELP = `Commands (owner only)
 Ask naturally for reminders or scheduled messages, e.g. /darsh remind me at 7am to call mom
 In this chat: y<id> approves a request, n<id> ignores it.
 Your own chats with me need no /darsh. Elsewhere, only /darsh messages and replies to me are read.`;
+
+/** WhatsApp-native formatting (from pip): code stays exact; **bold** -> *bold*, # header -> *header*, [label](url) -> label (url), no em dashes. */
+export function whatsappify(text) {
+  const parts = String(text ?? '').split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return parts.map((seg, i) => i % 2 ? seg : seg
+    .replace(/\[([^\]\n]{1,120})\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)\)/g, (_, l, u) => (l.trim() === u.trim() ? u : `${l.trim()} (${u})`))
+    .replace(/\*\*([^*\n]+)\*\*/g, '*$1*')
+    .replace(/^#{1,6}\s+(.+)$/gm, '*$1*')
+    .replace(/\s*\u2014\s*/g, ', ')
+    .replace(/\u2013/g, '-')).join('').trim();
+}
+
+/** Split a reply into chat-sized bursts (blank-line separated), at most `max`; code blocks stay whole. */
+export function splitBursts(text, max = 3) {
+  const s = String(text ?? '').trim();
+  if (!s) return [];
+  if (s.includes('```') || s.length > 1500) return [s];
+  const parts = s.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  if (parts.length <= max) return parts;
+  return [...parts.slice(0, max - 1), parts.slice(max - 1).join('\n\n')];
+}
