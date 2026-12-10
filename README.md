@@ -212,7 +212,9 @@ Ping keeps no message history. When you ask (`/darsh read my chat with Rahul`), 
 for that chat's recent messages right then (40 by default, up to 100), answers you, and files them
 into one Orchestra chat per person ("WhatsApp: Rahul"), refreshed each time instead of piling up
 new chats. `/darsh delete my chat with Rahul` deletes that chat in WhatsApp only, after you confirm;
-Orchestra is never touched. To stay safe: owner only, at most 4 reads and 3 deletes an hour, 20
+Orchestra is never touched. Single messages work too: reply with `/darsh delete this` (or "delete my
+last message"). Your own messages go for everyone; other people's can only be removed for you, as
+WhatsApp allows. To stay safe: owner only, at most 4 reads and 3 deletes (chats or messages) an hour, 20
 seconds apart, and only chats with a message since Ping last restarted.
 
 ### Pausing everything
