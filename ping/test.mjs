@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decide, stripTrigger, digits, chatKey, parseReaction, BOT_MARK, whatsappify, splitBursts } from './rules.mjs';
+import { decide, stripTrigger, digits, chatKey, parseReaction, BOT_MARK, whatsappify, splitBursts, isTransient, withRetry, friendlyError } from './rules.mjs';
 import { TOOL_SPECS, rememberFact, forgetFact, loadFacts, formatFacts, clearFacts, isSensitiveFact, runTool } from './tools.mjs';
 
 const st = () => ({ allowed: { '919000000001': { name: 'Rahul' } }, pending: {}, paused: false });
@@ -271,4 +271,39 @@ test('upi builds a request link only, with sane checks', async () => {
 test('voice reply makes an opus voice note on the Mac', { skip: process.platform !== 'darwin' }, async () => {
   const v = await makeVoice({ text: 'Hello from Ping' });
   assert.equal(v.kind, 'voice'); assert.equal(v.buffer.subarray(0, 4).toString(), 'OggS');
+});
+
+test('isTransient: network blips and gateway hiccups retry, timeouts and real errors do not', () => {
+  const fetchFailed = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+  assert.equal(isTransient(fetchFailed), true);
+  assert.equal(isTransient(Object.assign(new Error('x'), { code: 'ECONNRESET' })), true);
+  assert.equal(isTransient(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })), false);
+  assert.equal(isTransient(new Error('model not found')), false);
+  for (const s of [429, 502, 503, 504]) assert.equal(isTransient(s), true, String(s));
+  for (const s of [200, 400, 401, 404, 500]) assert.equal(isTransient(s), false, String(s));
+  assert.equal(isTransient(null), false);
+});
+test('withRetry: retries transient failures with backoff, then succeeds or rethrows', async () => {
+  const waits = [], sleep = async (ms) => { waits.push(ms); };
+  let n = 0;
+  const ok = await withRetry(async () => { if (++n < 3) throw new TypeError('fetch failed'); return 'hi'; }, { delayMs: 10, sleep });
+  assert.equal(ok, 'hi'); assert.deepEqual(waits, [10, 20]);
+  n = 0; waits.length = 0;
+  await assert.rejects(withRetry(async () => { n++; throw new Error('bad request'); }, { sleep }), /bad request/);
+  assert.equal(n, 1);                                                    // non-transient: no retry
+  n = 0;
+  await assert.rejects(withRetry(async () => { n++; throw new TypeError('fetch failed'); }, { tries: 2, sleep }), /fetch failed/);
+  assert.equal(n, 2);                                                    // gives up after `tries`
+  n = 0;
+  const v = await withRetry(async () => ({ status: ++n < 2 ? 503 : 200 }), { retryValue: (x) => isTransient(x.status), sleep });
+  assert.equal(v.status, 200); assert.equal(n, 2);                      // retried on a 503 response
+  n = 0;
+  const last = await withRetry(async () => ({ status: (n++, 429) }), { tries: 2, retryValue: (x) => isTransient(x.status), sleep });
+  assert.equal(last.status, 429); assert.equal(n, 2);                   // last result returned as-is
+});
+test('friendlyError: no raw "fetch failed" in chat', () => {
+  assert.match(friendlyError(new TypeError('fetch failed')), /couldn't reach the AI/);
+  assert.match(friendlyError(Object.assign(new Error('aborted'), { name: 'TimeoutError' })), /too long/);
+  assert.match(friendlyError(new Error('429 rate limit exceeded')), /rate limited/);
+  assert.equal(friendlyError(new Error('model not found')), 'model not found');
 });

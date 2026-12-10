@@ -138,3 +138,48 @@ export function splitBursts(text, max = 3) {
   if (parts.length <= max) return parts;
   return [...parts.slice(0, max - 1), parts.slice(max - 1).join('\n\n')];
 }
+
+// ---- reliability helpers (pure, no WhatsApp; network is only whatever `fn` does) ----
+
+/** HTTP statuses worth one more try: rate limits and gateway/proxy hiccups. */
+const RETRY_STATUS = new Set([408, 425, 429, 502, 503, 504]);
+/**
+ * True when an error (or HTTP status) is a blip worth retrying: Node's "fetch failed", connection
+ * resets/refusals while the gateway restarts, DNS hiccups. Timeouts are NOT retried: they already
+ * waited the full time, and retrying would just double the wait.
+ */
+export function isTransient(e) {
+  if (typeof e === 'number') return RETRY_STATUS.has(e);
+  if (!e || e.name === 'TimeoutError' || e.name === 'AbortError') return false;
+  const code = e.code || e.cause?.code || '';
+  return /fetch failed|socket hang up|other side closed|ECONNRESET|ECONNREFUSED|EAI_AGAIN|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT/i
+    .test(`${e.message || ''} ${code}`);
+}
+
+/**
+ * Run `fn` up to `tries` times with exponential backoff (delayMs, 2x, 4x...).
+ * Retries when it throws an error `retryError` accepts, or returns a value `retryValue` accepts.
+ * The last attempt's result (or error) is returned as-is.
+ */
+export async function withRetry(fn, { tries = 3, delayMs = 1500, retryError = isTransient, retryValue = () => false,
+  onRetry = () => {}, sleep = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
+  for (let i = 1; ; i++) {
+    let v;
+    try { v = await fn(i); }
+    catch (e) {
+      if (i >= tries || !retryError(e)) throw e;
+      onRetry(i, e); await sleep(delayMs * 2 ** (i - 1)); continue;
+    }
+    if (i < tries && retryValue(v)) { onRetry(i, null); await sleep(delayMs * 2 ** (i - 1)); continue; }
+    return v;
+  }
+}
+
+/** A short, human reason for a failed answer, instead of raw "fetch failed" / stack-ish text. */
+export function friendlyError(e) {
+  const msg = String(e?.message || e || '');
+  if (e?.name === 'TimeoutError' || /timeout|timed out|aborted/i.test(msg)) return 'the AI took too long, try again';
+  if (isTransient(e)) return "couldn't reach the AI right now, try again in a minute";
+  if (/\b429\b|rate.?limit|quota/i.test(msg)) return 'the AI is rate limited right now, try again in a bit';
+  return msg.slice(0, 120) || 'unknown error';
+}

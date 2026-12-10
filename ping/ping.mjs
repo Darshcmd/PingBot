@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { merge, markDeleted, newId } from './sync-state.mjs';
 import { scrub, registerSecret } from './guard.mjs';
-import { decide, digits, HELP, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT, whatsappify, splitBursts } from './rules.mjs';
+import { decide, digits, HELP, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT, whatsappify, splitBursts, withRetry, isTransient, friendlyError } from './rules.mjs';
 
 // The encryption library prints session internals (including private keys) via console.info/warn/error.
 // Never let those reach the log files.
@@ -106,6 +106,12 @@ const pendingMsgs = new Map();              // request id -> original /darsh mes
 const pendingDev = new Map();               // request id -> proposed code change (RAM only)
 let retries = 0;                            // reconnect backoff counter
 let live = null;                            // { send, react, toSelf, selfJid, selfIds } for the current connection
+let currentSock = null;                     // newest socket; sends made by an older connection's handlers use it
+// A reply that was being written while WhatsApp reconnected used to die with "Connection Closed".
+// Retry on the newest socket instead (3s, 6s, 12s), only for errors that mean "not sent".
+const NOT_SENT = (e) => /connection closed|connection lost|connection failure/i.test(String(e?.message || e?.output?.payload?.message || ''));
+const sendVia = (sock, jid, content, opts) => withRetry(() => (currentSock || sock).sendMessage(jid, content, opts),
+  { tries: 4, delayMs: 3000, retryError: NOT_SENT, onRetry: (i) => log('send retry', i) });
 
 const targetLabel = (jid) => {
   const d = digits(jid);
@@ -134,11 +140,13 @@ const AUDIENCE_NOTE = (isGroup, owner) => isGroup
 // Call the primary gateway; if it's unreachable (Mac asleep / offline), use the fallback.
 let primaryDownUntil = 0;
 async function chat(body, timeoutMs, opts = {}) {
-  const tryOne = async (url, key, model, t) => {
+  // Network blips ("fetch failed", resets while the gateway restarts) and 429/502/503/504 get two
+  // quick retries (~1.5s, ~3s) before we give up or switch to the fallback. Timeouts are not retried.
+  const tryOne = (url, key, model, t) => withRetry(async () => {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({ ...body, model }), signal: AbortSignal.timeout(t) });
     return { r, j: await r.json().catch(() => ({})) };
-  };
+  }, { retryValue: (out) => isTransient(out.r.status), onRetry: (i, e) => log('gateway retry', i, e ? (e.cause?.code || e.message) : 'status') });
   if (!FALLBACK || opts.primaryOnly || Date.now() > primaryDownUntil) {
     try {
       // Normal chat gives the main gateway 2 minutes before trying the backup; code changes get the full time.
@@ -190,7 +198,7 @@ async function ask(number, question, attachment, ctx = {}) {
             ? (owner ? await ownerTool(tc.function.name, args, ctx) : { note: 'Not allowed.' })
             : await runTool(tc.function.name, args, { scope: factScope });
           if (out.file) files.push({ ...out.file, checkText: [args.filename, args.title, args.text, args.content, args.question, ...(Array.isArray(args.options) ? args.options : [])].filter(Boolean).join('\n') });
-          note = out.note;
+          note = String(out?.note ?? 'Done.');
         } catch (e) { note = `Failed: ${e.message}`; }
         log('tool', tc.function.name, note.startsWith('Failed') ? 'failed' : 'ok');
         messages.push({ role: 'tool', tool_call_id: tc.id, content: note });
@@ -400,13 +408,14 @@ async function start() {
     shouldSyncHistoryMessage: () => false,      // never pull old chats
   });
   sock.ev.on('creds.update', saveCreds);
+  currentSock = sock;
 
   const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
   const ownSelfIds = () => [sock.user?.id, sock.user?.lid].filter(Boolean);
   const sendRaw = async (jid, text, quoted) => {
     const clean = scrub(text);
     if (clean.hit) log('redacted a secret from an outgoing message');
-    const m = await sock.sendMessage(jid, { text: clean.text + BOT_MARK }, quoted ? { quoted } : undefined);
+    const m = await sendVia(sock, jid, { text: clean.text + BOT_MARK }, quoted ? { quoted } : undefined);
     if (m?.key?.id) {
       sentIds.add(m.key.id);
       recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
@@ -445,7 +454,7 @@ async function start() {
         : f.kind === 'poll' ? { poll: f.poll }
         : f.kind === 'voice' ? { audio: f.buffer, mimetype: f.mimetype, ptt: true }
         : { document: f.buffer, mimetype: f.mimetype, fileName: f.fileName };
-      const m = await sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
+      const m = await sendVia(sock, jid, content, quoted ? { quoted } : undefined);
       if (m?.key?.id) {
         sentIds.add(m.key.id);
         recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
@@ -493,7 +502,7 @@ async function start() {
             await toSelf(`${p.name} (+${p.number}) approved. Answering them now.`);
             const orig = pendingMsgs.get(id); pendingMsgs.delete(id);
             const att = orig ? await readAttachment(orig).catch(() => null) : null;
-            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number), senderName: p.name }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number), senderName: p.name }).catch(e => { log('answer failed', e.cause?.code || e.message); return { text: `Sorry, I couldn't do that right now (${friendlyError(e)}).`, files: [] }; });
             await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/darsh ' + p.question } });
               }
   live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid, selfIds: ownSelfIds };
@@ -528,7 +537,7 @@ async function start() {
       }
       retries++;
       const wait = Math.min(5000 * 2 ** Math.min(retries - 1, 6), 300_000);   // 5s, 10s, 20s … up to 5 min
-      log('connection closed (code', code, '): reconnecting in', Math.round(wait / 1000), 's'); setTimeout(start, wait);
+      log('connection closed (code', code, '): reconnecting in', Math.round(wait / 1000), 's'); setTimeout(safeStart, wait);
     }
   });
 
@@ -668,12 +677,13 @@ async function start() {
                 const speaker = d.owner ? 'Darsh' : (state.allowed[m.senderNumber]?.name || m.senderName || '');
                 let eyes = false;
                 const eyesTimer = setTimeout(() => { eyes = true; react(chatId, msg.key, '👀').catch(() => {}); }, 6000);   // honest "working on it" for slow asks
-                const res = await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+                const res = await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => { log('answer failed', e.cause?.code || e.message); return { text: `Sorry, I couldn't do that right now (${friendlyError(e)}).`, files: [] }; });
                 clearTimeout(eyesTimer);
                 if (inflight.get(turnKey) === job) inflight.delete(turnKey);
                 if (job.cancelled) { log('dropped a cancelled answer'); break; }
                 const failed = /^Sorry, I couldn't/.test(res.text || '');
-                await deliver(chatId, failed ? { ...res, reaction: null } : res, msg);
+                try { await deliver(chatId, failed ? { ...res, reaction: null } : res, msg); }
+                catch (e) { log('delivery failed', e.message); await react(chatId, msg.key, '❌').catch(() => {}); break; }
                 if (failed) await react(chatId, msg.key, '❌').catch(() => {});
                 else if (eyes && !res.reaction) await react(chatId, msg.key, '').catch(() => {});   // take the 👀 back off
               } finally {
@@ -705,4 +715,14 @@ async function start() {
   });
 }
 
-start();
+// start() can throw before any socket exists (auth folder unreadable, version lookup crash...).
+// Back off and try again instead of dying on an unhandled rejection.
+function safeStart() {
+  start().catch(e => {
+    retries++;
+    const wait = Math.min(5000 * 2 ** Math.min(retries - 1, 6), 300_000);
+    log('start failed:', e.message, ': retrying in', Math.round(wait / 1000), 's');
+    setTimeout(safeStart, wait);
+  });
+}
+safeStart();
