@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  🌐 <a href="https://pingbot.pages.dev"><b>pingbot.pages.dev</b></a>
+</p>
+
+<p align="center">
   📖 <a href="https://dev.to/darshsoni/i-put-every-ai-account-i-own-behind-one-door-it-costs-me-nothing-172k"><b>Read the story: I put every AI account I own behind one door. It costs me nothing.</b></a>
 </p>
 
