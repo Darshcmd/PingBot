@@ -142,6 +142,10 @@ beyond chatting: run commands on your Mac (only after you approve with your code
 hours, in ask, safe or auto mode), look through your past chats, and delete chats after you
 confirm. The same works on WhatsApp through `/ping`.
 
+Mac commands run inside a macOS sandbox that the system itself enforces: they can only write in
+`~/Orchestra-Workspace`, cannot read keys, sign-ins, browser data, Documents or Desktop, have no
+internet, get a clean environment without secrets, and stop after 60 seconds.
+
 **Usage.** A page showing how much of each subscription is left this month, the free pool's tokens
 and calls per model. It reads logs the gateway already keeps, so it costs no AI calls.
 
@@ -201,6 +205,15 @@ Ping runs from a data centre now, which looks more bot-like to WhatsApp, so it b
 - at most 6 replies per chat and 30 in total every 10 minutes; anything over is held back, never sent
 - it always shows "typing" and pauses a few seconds before answering, like a person
 - your own chat is never limited
+
+### Reading and deleting WhatsApp chats
+
+Ping keeps no message history. When you ask (`/darsh read my chat with Rahul`), it asks WhatsApp
+for that chat's recent messages right then (40 by default, up to 100), answers you, and files them
+into one Orchestra chat per person ("WhatsApp: Rahul"), refreshed each time instead of piling up
+new chats. `/darsh delete my chat with Rahul` deletes that chat in WhatsApp only, after you confirm;
+Orchestra is never touched. To stay safe: owner only, at most 4 reads and 3 deletes an hour, 20
+seconds apart, and only chats with a message since Ping last restarted.
 
 ### Pausing everything
 
