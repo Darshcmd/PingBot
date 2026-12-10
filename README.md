@@ -128,8 +128,22 @@ things up on the web first, without spending a model call, then answers with lin
 3. a reviewer checks everything against the goal
 4. an assembler merges it into one finished answer
 
-A test run ("build a tip calculator, research tip percentages, write a usage note") took 53
-seconds and ended with a calculator that actually worked.
+- **Project mode:** tick "Project (files)" and the factory writes real files instead of one long
+  answer: workers each own their files, the reviewer checks them, and the assembler applies the
+  fixes and writes a README. The files show under the result with a **Download zip** button.
+  A test ("small React counter app with Vite") produced five working files.
+- **Continue:** a finished run has a **Continue** button. Say what to change next and the new run
+  starts from the earlier result and every file in it ("add a reset button" edited `App.jsx` and
+  kept the rest).
+- **Delete:** old runs and old chats each have a delete button, always visible on phones.
+
+**Commands.** A **Commands** button (or `/` in an empty message box) lists what Orchestra can do
+beyond chatting: run commands on your Mac (only after you approve with your code, valid for 12
+hours, in ask, safe or auto mode), look through your past chats, and delete chats after you
+confirm. The same works on WhatsApp through `/ping`.
+
+**Usage.** A page showing how much of each subscription is left this month, the free pool's tokens
+and calls per model. It reads logs the gateway already keeps, so it costs no AI calls.
 
 **Live map.** Every request drawn as it happens: who asked, which role, which account, which model
 answered. It only reads logs the gateway already writes, so watching it costs zero usage.
@@ -179,6 +193,23 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 
 ---
 
+### Staying safe on WhatsApp
+
+Ping runs from a data centre now, which looks more bot-like to WhatsApp, so it behaves carefully:
+
+- replies stay short (one to three sentences unless asked for more), and replies to others are capped
+- at most 6 replies per chat and 30 in total every 10 minutes; anything over is held back, never sent
+- it always shows "typing" and pauses a few seconds before answering, like a person
+- your own chat is never limited
+
+### Pausing everything
+
+`/darsh pause` on WhatsApp switches the AI off completely: the gateway and the free pool shut
+down, so no tokens are used and the server drops to almost no CPU. The website, Orchestra and
+Ping itself stay on, so you can send `/darsh pause` again to bring everything back.
+
+---
+
 ## Keeping it alive
 
 - **One container** runs the gateway, the free pool, Orchestra and Ping together on Azure
@@ -187,6 +218,8 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
   storage every 2 minutes and restored when the container starts, so a restart loses at most two minutes.
 - **A daily backup**, encrypted with age, goes to a private GitHub repo. One file per weekday, so
   there's always a week to roll back through.
+- **A watchdog** checks the gateway and the free pool every 30 seconds and restarts either one if
+  it stops answering for 90 seconds, so a frozen process heals itself.
 - Nothing runs on the laptop anymore, and no secrets live in this repo.
 
 <details>
