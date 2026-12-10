@@ -354,4 +354,10 @@ ping/      the WhatsApp assistant, its guard, tools, tests and personality
 scripts/   aigw, provider ordering, free-pool cleanup, start scripts
 ```
 
+Ping's tests are plain `node:test`, no WhatsApp or network needed:
+
+```bash
+cd ping && npm ci && npm test
+```
+
 <p align="center"><sub>MIT licensed · built for one person, shared for anyone</sub></p>
