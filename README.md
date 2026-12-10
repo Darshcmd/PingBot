@@ -217,6 +217,14 @@ last message"). Your own messages go for everyone; other people's can only be re
 WhatsApp allows. To stay safe: owner only, at most 4 reads and 3 deletes (chats or messages) an hour, 20
 seconds apart, and only chats with a message since Ping last restarted.
 
+### Self-healing
+
+If Ping can't reach the AI, it retries quietly (up to four times over about 30 seconds), then
+switches to the free pool. If both still fail, it restarts the stuck programs itself, waits for
+them to come back, and answers your message: a slower reply instead of an error. It repairs at
+most once every 10 minutes and never while paused. A watchdog also checks both programs every 30
+seconds.
+
 ### Pausing everything
 
 `/darsh pause` on WhatsApp switches the AI off completely: the gateway and the free pool shut
