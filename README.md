@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  📖 <a href="https://dev.to/darshsoni/i-put-every-ai-account-i-own-behind-one-door-it-costs-me-nothing-172k"><b>Read the story: I put every AI account I own behind one door. It costs me nothing.</b></a>
+</p>
+
+<p align="center">
   <img alt="Always on" src="https://img.shields.io/badge/always-on-0f766e?style=flat-square">
   <img alt="Cost" src="https://img.shields.io/badge/cost-%E2%82%B90-d97706?style=flat-square">
   <img alt="One container" src="https://img.shields.io/badge/runs%20in-one%20container-334155?style=flat-square">
