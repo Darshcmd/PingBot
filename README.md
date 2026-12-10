@@ -52,19 +52,23 @@ Total spend: nothing. It runs on the Azure for Students credit, no card, and fre
 
 ```mermaid
 flowchart TD
-    Web["pingbot.pages.dev<br/>landing page"] -->|/app, passcode| C
-    W["WhatsApp /darsh"] --> C
-    A["Coding agents, any OpenAI client"] --> C
-    subgraph C["One container on Azure Container Apps (Jakarta), always on"]
-      O["Orchestra<br/>chat · factory · live map"] --> G
-      P["Ping"] --> G
-      G["Gateway<br/>roles · failover · memory and tools"] --> FP["Free pool"]
+    subgraph CLOUD["Azure Container Apps, Jakarta, always on"]
+      O["Orchestra: chat, factory, live map"]
+      P["Ping, WhatsApp bot"]
+      G["Gateway: roles, failover, memory, tools"]
+      FP["Free pool"]
+      O --> G
+      P --> G
+      G --> FP
     end
+    Web["pingbot.pages.dev"] -->|"/app with passcode"| O
+    W["WhatsApp"] --> P
+    A["Coding agents and OpenAI clients"] -->|"/v1 with key"| G
     G --> S1["ChatGPT"]
-    G --> S2["Copilot · Gemini"]
-    FP --> FR["Google · Groq · Z.ai · Mistral · OpenRouter · NVIDIA ..."]
-    C <-->|every 2 min| B["Private blob storage"]
-    C -->|daily, encrypted| GH["Private backup repo"]
+    G --> S2["Copilot and Gemini"]
+    FP --> FR["Google, Groq, Z.ai, Mistral, OpenRouter, NVIDIA"]
+    CLOUD <-->|"every 2 min"| B["Private blob storage"]
+    CLOUD -->|"daily, encrypted"| GH["Private backup repo"]
 ```
 
 <details>
