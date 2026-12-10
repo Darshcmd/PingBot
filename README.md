@@ -202,6 +202,30 @@ aigw backup     # snapshot the key database
 
 ---
 
+## Using it from your own tools
+
+The gateway is an OpenAI-compatible API, so coding agents (Codex, Cline, Raycast or any OpenAI client) can use it from any computer:
+
+- **Base URL:** `https://<your site>/v1`
+- **Key:** a long private gateway key, kept only on your own machines. Requests without it are refused.
+- **Tools hub:** shared memory and tools at `/mcp/magpie/hub/<agent>`, behind the same key.
+
+## Moving it between the cloud and your Mac
+
+One command moves the whole setup, data included:
+
+```bash
+maclocal        # switch to the other side
+maclocal on     # run everything on the Mac
+maclocal off    # back to the cloud
+maclocal status
+```
+
+- **Order:** one side always stops before the other starts, so WhatsApp is never connected twice.
+- **What moves:** the WhatsApp session, chats and the free pool's keys and usage.
+- **Your tools:** Codex, Cline and Raycast are re-pointed automatically.
+- **While on the Mac:** the website's `/app` is offline until you switch back.
+
 ## The journey
 
 This started as "make my setup match my friend's" and kept going.
