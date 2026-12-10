@@ -206,6 +206,12 @@ Ping runs from a data centre now, which looks more bot-like to WhatsApp, so it b
 - it always shows "typing" and pauses a few seconds before answering, like a person
 - your own chat is never limited
 
+### Groups
+
+In groups Ping stays quiet unless someone starts with `/darsh`, replies to one of Ping's messages, or
+@mentions Ping. Bypass only covers private chats, to keep the account safe from bans and to keep
+other group members' messages away from the AI.
+
 ### Reading and deleting WhatsApp chats
 
 Ping keeps no message history. When you ask (`/darsh read my chat with Rahul`), it asks WhatsApp

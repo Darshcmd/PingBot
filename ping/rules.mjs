@@ -81,6 +81,8 @@ export function decide(m, state) {
   const n0 = digits(m.senderNumber);
   if (body === null && !isOwner && !m.fromMe && !state.paused && state.allowed?.[n0]?.bypass && !String(m.chatId || '').endsWith('@g.us') && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   if (body === null && m.replyToBot && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
+  // @mentioning the assistant works like a trigger (groups too); the @number itself is dropped.
+  if (body === null && m.mentionsBot && typeof m.text === 'string') { const t = m.text.replace(/@\d{6,}/g, '').trim(); if (t) body = t; }
   if (body === null) {
     // "/ping ..." is the owner's line to Orchestra; anyone else's /ping is never read.
     const o = isOwner ? stripOrchestra(m.text) : null;

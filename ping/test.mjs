@@ -272,3 +272,11 @@ test('voice reply makes an opus voice note on the Mac', { skip: process.platform
   const v = await makeVoice({ text: 'Hello from Ping' });
   assert.equal(v.kind, 'voice'); assert.equal(v.buffer.subarray(0, 4).toString(), 'OggS');
 });
+
+test('@mentioning the assistant in a group works like /darsh', () => {
+  const s = st();
+  const d = decide({ text: '@919000000999 what time is it', mentionsBot: true, senderNumber: '919000000001', chatId: '1203@g.us' }, s);
+  assert.ok(d && d.kind !== 'ignore', JSON.stringify(d));
+  const quiet = decide({ text: 'hello all', mentionsBot: false, senderNumber: '919000000001', chatId: '1203@g.us' }, s);
+  assert.ok(!quiet || quiet.kind === 'ignore', JSON.stringify(quiet));
+});
