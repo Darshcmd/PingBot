@@ -129,6 +129,9 @@ Open `pingbot.pages.dev/app`, type the passcode once, and it works like an app o
 **Chat.** Modes for Auto, Fast, Think, Code and Review, each mapped to a role. DeepSearch looks
 things up on the web first, without spending a model call, then answers with links.
 
+Sent something with a typo? The pencil next to any message you sent lets you change it. Sending the
+new version replaces that message and everything after it, and you get a fresh reply.
+
 **Factory.** Give it a goal and watch it work:
 
 1. a planner splits it into 2 to 6 tasks and decides what depends on what
