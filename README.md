@@ -19,7 +19,8 @@
 <p align="center">
   <img alt="Always on" src="https://img.shields.io/badge/always-on-0f766e?style=flat-square">
   <img alt="Cost" src="https://img.shields.io/badge/cost-%E2%82%B90-d97706?style=flat-square">
-  <img alt="One container" src="https://img.shields.io/badge/runs%20in-one%20container-334155?style=flat-square">
+  <img alt="One tiny VM" src="https://img.shields.io/badge/runs%20on-one%20tiny%20VM-334155?style=flat-square">
+  <img alt="Cats" src="https://img.shields.io/badge/cats-many-ec4899?style=flat-square">
   <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square">
 </p>
 
@@ -37,6 +38,10 @@
 
 ## What it is
 
+<p align="center">
+  <img src="assets/cat-one-door.png" alt="A cat with too many logins is welcomed through one door marked /v1 by a small cat doorman" width="80%">
+</p>
+
 I had a ChatGPT plan, Copilot through college, and a pile of free API keys. Every app wanted its
 own login and every limit hit at the worst moment. So I put them all behind one endpoint that
 picks the best model for the job and quietly moves on when one runs dry.
@@ -52,7 +57,8 @@ It started on my laptop. Now it lives in the cloud and my laptop can stay shut.
 - **Ping**, an assistant inside my own WhatsApp that only reads messages starting with `/darsh`.
 - **pingbot.pages.dev**, a public landing page, with Orchestra behind a passcode at `/app`.
 
-Total spend: nothing. It runs on the Azure for Students credit, no card, and free plans everywhere else.
+Out of my pocket: nothing. It runs on a small VM size included with Azure for Students, any extras come out
+of the student credit, there's no card on file, and it's free plans everywhere else.
 
 ---
 
@@ -60,7 +66,7 @@ Total spend: nothing. It runs on the Azure for Students credit, no card, and fre
 
 ```mermaid
 flowchart TD
-    subgraph CLOUD["Azure Container Apps, Jakarta, always on"]
+    subgraph CLOUD["One small Azure VM, Jakarta, always on"]
       O["Orchestra: chat, factory, live map"]
       P["Ping, WhatsApp bot"]
       G["Gateway: roles, failover, memory, tools"]
@@ -84,17 +90,21 @@ flowchart TD
 
 ```
 pingbot.pages.dev ─(/app, passcode)─┐
-WhatsApp /darsh ────────────────────┼─► container (Jakarta, always on)
+WhatsApp /darsh ────────────────────┼─► small VM (Jakarta, always on)
 agents, scripts ────────────────────┘     Orchestra, Ping ─► gateway ─► ChatGPT · Copilot · Gemini
                                                                     └─► free pool ─► ~20 providers
-container state ◄─► private blob storage (every 2 min)
-container state ──► private backup repo (daily, encrypted)
+VM state ◄─► private blob storage (every 2 min)
+VM state ──► private backup repo (daily, encrypted)
 ```
 </details>
 
 ---
 
 ## Roles
+
+<p align="center">
+  <img src="assets/cat-failover.png" alt="A cat leaps from a cracked GPT-6 stepping stone marked 429 towards the free pool" width="80%">
+</p>
 
 Ask for a role as the model name. Each has its own ordered list.
 
@@ -132,12 +142,20 @@ things up on the web first, without spending a model call, then answers with lin
 Sent something with a typo? The pencil next to any message you sent lets you change it. Sending the
 new version replaces that message and everything after it, and you get a fresh reply.
 
+<p align="center">
+  <img src="assets/cat-edit.png" alt="A cat with a giant pencil fixes a typo in a sent message" width="80%">
+</p>
+
 **Factory.** Give it a goal and watch it work:
 
 1. a planner splits it into 2 to 6 tasks and decides what depends on what
 2. workers run them, up to three at once, in lanes (research, code, write, quick)
 3. a reviewer checks everything against the goal
 4. an assembler merges it into one finished answer
+
+<p align="center">
+  <img src="assets/cat-factory.png" alt="Planner, worker and reviewer cats along a conveyor belt from goal to done" width="80%">
+</p>
 
 - **Project mode:** tick "Project (files)" and the factory writes real files instead of one long
   answer: workers each own their files, the reviewer checks them, and the assembler applies the
@@ -157,6 +175,10 @@ Mac commands run inside a macOS sandbox that the system itself enforces: they ca
 `~/Orchestra-Workspace`, cannot read keys, sign-ins, browser data, Documents or Desktop, have no
 internet, get a clean environment without secrets, and stop after 60 seconds.
 
+<p align="center">
+  <img src="assets/cat-sandbox.png" alt="A cat sitting in a box labelled SANDBOX; secrets, Documents, internet and sudo are crossed out" width="80%">
+</p>
+
 **Usage.** A page showing how much of each subscription is left this month, the free pool's tokens
 and calls per model. It reads logs the gateway already keeps, so it costs no AI calls.
 
@@ -166,6 +188,10 @@ answered. It only reads logs the gateway already writes, so watching it costs ze
 ---
 
 ## Ping on WhatsApp
+
+<p align="center">
+  <img src="assets/cat-ping.png" alt="A cat ignores ordinary messages and perks up at /darsh" width="80%">
+</p>
 
 Ping is a linked device on my own WhatsApp. **It only reads messages that start with `/darsh`.**
 Everything else, in every chat, is dropped before it's stored or sent anywhere.
@@ -236,6 +262,10 @@ seconds apart, and only chats with a message since Ping last restarted.
 
 ### Self-healing
 
+<p align="center">
+  <img src="assets/cat-watchdog.png" alt="A cat wearing dog ears pokes a sleeping server with its paw" width="80%">
+</p>
+
 If Ping can't reach the AI, it retries quietly (up to four times over about 30 seconds), then
 switches to the free pool. If both still fail, it restarts the stuck programs itself, waits for
 them to come back, and answers your message: a slower reply instead of an error. It repairs at
@@ -243,6 +273,10 @@ most once every 10 minutes and never while paused. A watchdog also checks both p
 seconds.
 
 ### Pausing everything
+
+<p align="center">
+  <img src="assets/cat-pause.png" alt="A cat asleep in a loaf: AI off, site on, zero tokens" width="80%">
+</p>
 
 `/darsh pause` on WhatsApp switches the AI off completely: the gateway and the free pool shut
 down, so no tokens are used and the server drops to almost no CPU. The website, Orchestra and
@@ -252,10 +286,17 @@ Ping itself stay on, so you can send `/darsh pause` again to bring everything ba
 
 ## Keeping it alive
 
-- **One container** runs the gateway, the free pool, Orchestra and Ping together on Azure
-  Container Apps, always on.
+<p align="center">
+  <img src="assets/cat-moving.png" alt="A cat carries its data from a big container to a tiny VM house" width="80%">
+</p>
+
+- **One small VM** (2 vCPUs, 1 GB of memory, a size included with Azure for Students) runs the gateway,
+  the free pool, Orchestra and Ping together, always on. It starts everything by itself after a
+  reboot: in a real test the gateway was back in 50 seconds.
+- **Only HTTPS is open.** No SSH and no other ports face the internet.
 - **State** (keys database, WhatsApp session, chats, approvals, schedules) is saved to private blob
-  storage every 2 minutes and restored when the container starts, so a restart loses at most two minutes.
+  storage every 2 minutes and on every clean stop. A
+  normal reboot loses nothing, and a brand new server can pick up from the last save.
 - **A daily backup**, encrypted with age, goes to a private GitHub repo. One file per weekday, so
   there's always a week to roll back through.
 - **A watchdog** checks the gateway and the free pool every 30 seconds and restarts either one if
@@ -327,6 +368,12 @@ available there, so it lives in Jakarta now. The tablet got retired, and Antigra
 from the chains. State syncs to blob storage every two minutes and a daily encrypted backup lands
 in a private repo, because "it's in the cloud" isn't a backup plan.
 
+**Moving out of the container.** The container worked, but it ate about ₹66 of credit a day, which
+would have ended the whole thing in months. The same student plan includes a small VM size, so
+everything moved there. The new server was tested with WhatsApp switched off first, because one
+account connected from two places is asking for trouble. The first switch rolled itself back when a
+check failed; the second took about a minute.
+
 **Making it faster, not dumber.** The first factory test took 75 seconds. About 19 of that was one
 slow website during research, not the models. Pages now get 4 seconds and the same job takes 53,
 on the same top models. Asking the planner to think less saved a second or two and made the plans
@@ -364,11 +411,17 @@ different providers, one account each.
 ## Repository map
 
 ```text
-assets/    banner
+assets/    banner and cats
 docs/      setup notes and lessons
 memory/    shared-memory rules for agents
 ping/      the WhatsApp assistant, its guard, tools, tests and personality
-scripts/   aigw, provider ordering, free-pool cleanup, start scripts
+scripts/   aigw, provider ordering, free-pool cleanup, start scripts, the cat drawing script
 ```
+
+<p align="center">
+  <img src="assets/cat-bye.png" alt="Three cats wave goodbye: bread, ping and management" width="80%">
+</p>
+
+<p align="center"><sub>Cats drawn in code by <a href="scripts/draw-cats.py">scripts/draw-cats.py</a>, in a style inspired by <a href="https://github.com/helloianneo/ian-xiaohei-illustrations">Ian Xiaohei Illustrations</a> (MIT)</sub></p>
 
 <p align="center"><sub>MIT licensed · built for one person, shared for anyone</sub></p>
