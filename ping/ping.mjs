@@ -57,7 +57,7 @@ const personality = () => {
     const f = path.join(DIR, 'personality.md'), at = fs.statSync(f).mtimeMs;
     if (at !== persona.at) persona = { at, text: fs.readFileSync(f, 'utf8') };
     return persona.text;
-  } catch { return "You are Darsh's assistant. Be brief. Match the user's tone and use this chat's context."; }
+  } catch { return "You are Darsh's assistant. Be brief: one to three short sentences unless asked for more. Never send bulk or repeated messages. Match the user's tone and use this chat's context."; }
 };
 const log = (...a) => console.log(new Date().toISOString(), ...a);   // never logs message text
 
@@ -66,6 +66,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);   // never lo
 // and outside changes are merged back in (deletions are kept as markers so they don't come back).
 const readState = () => { try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return {}; } };
 let state = merge({ allowed: {}, pending: {}, nextId: 1, paused: false, jobs: [] }, readState());
+pauseFlag(!!state.fullPause);
 let ownWrite = 0;
 const save = () => {
   state = merge(readState(), state);
@@ -123,7 +124,65 @@ const recordKey = (chatId, entry) => {
   recentKeys.set(chatId, list);
 };
 
-const TOOLS_NOTE = `\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures), create_poll (WhatsApp polls), upi_request (UPI pay request QR, never pays), voice_reply (answer as a voice note). When asked for a file or image, call the tool: never say you can't make files. After a file or image tool runs, reply with at most one short line, or nothing.\nYou also have remember_fact and forget_fact to silently keep track of basic non-sensitive facts people tell you (names, relationships, preferences) as your own knowledge. Never store passwords, IDs, financial details, addresses, or private secrets, and never announce that you saved a fact unless asked.\n\nTo add a genuine emoji reaction to the user's message, prefix your reply with [react:EMOJI] (one emoji, e.g. [react:😂] That's too good, or [react:❤️] alone to just react). Only react when it truly fits the tone and emotion, never forced or on every message.`;
+// ── WhatsApp chats on request: read (fetched on demand, RAM only) and delete (WhatsApp only) ──
+let curSock = null;
+const histWait = new Map();                 // chatId -> { msgs: Map, done }
+// Ban safety: on-demand only, owner only, small and rare. Max 4 history fetches and 3 deletes per hour,
+// at least 20 s apart, at most 100 messages per fetch.
+const waLimits = { read: [], del: [] };
+function waAllow(kind, max) {
+  const now = Date.now(), log = waLimits[kind];
+  while (log.length && now - log[0] > 3600_000) log.shift();
+  if (log.length >= max) return `Limit reached (${max} per hour) to keep your WhatsApp account safe. Try again later.`;
+  if (log.length && now - log[log.length - 1] < 20_000) return 'Please wait 20 seconds between these, to keep your WhatsApp account safe.';
+  log.push(now); return null;
+}
+function findChat(target, ctx) {
+  const t = String(target || '').trim().toLowerCase();
+  if (!t || t === 'this' || t === 'current') return ctx?.chatId || null;
+  const d = digits(t);
+  const contactNum = Object.entries(state.contacts || {}).find(([n]) => n.toLowerCase() === t || n.toLowerCase().includes(t))?.[1];
+  const allowedNum = Object.entries(state.allowed || {}).find(([, v]) => String(v?.name || '').toLowerCase().includes(t))?.[0];
+  const want = d.length >= 6 ? d : digits(contactNum || allowedNum || '');
+  for (const [chatId, list] of recentKeys) {
+    if (want && (digits(chatId).endsWith(want.slice(-9)) || list.some(e => e.senderNumber && e.senderNumber.endsWith(want.slice(-9))))) return chatId;
+    if (!want && list.some(e => String(e.senderName || '').toLowerCase().includes(t))) return chatId;
+    if (!want && targetLabel(chatId).toLowerCase().includes(t)) return chatId;
+  }
+  return null;
+}
+const msgText = m => { const x = m.message || {}; return x.conversation || x.extendedTextMessage?.text || x.imageMessage?.caption || x.videoMessage?.caption || x.documentMessage?.fileName || (x.imageMessage ? '[photo]' : x.audioMessage ? '[voice note]' : x.stickerMessage ? '[sticker]' : x.videoMessage ? '[video]' : ''); };
+async function readWhatsAppChat(chatId, count) {
+  const list = recentKeys.get(chatId) || [];
+  const oldest = list.find(e => e.ts) || list[0];
+  if (!curSock || !oldest) return null;
+  const w = { msgs: new Map() }; histWait.set(chatId, w);
+  try { await curSock.fetchMessageHistory(Math.min(100, Math.max(10, Number(count) || 40)), oldest.key, oldest.ts || Math.floor(Date.now() / 1000)); } catch {}
+  await new Promise(r => setTimeout(r, 9000));   // history arrives as an event
+  histWait.delete(chatId);
+  return [...w.msgs.values()].sort((a, b) => a.ts - b.ts);
+}
+
+// ── Anti-ban limits (cloud servers look more bot-like to WhatsApp) ──────────
+const SAFE_MAX = Number(process.env.PING_MAX_CHARS || 600);
+const SAFE_PER_CHAT = 6, SAFE_TOTAL = 30;           // replies per 10 min
+const safeLog = [];
+let safeSelf = () => null;
+function mineJid(jid) { const me = safeSelf(); return !!me && digits(jid) === digits(me); }
+function safeAllow(jid) {
+  const now = Date.now(); while (safeLog.length && now - safeLog[0].t > 600_000) safeLog.shift();
+  if (mineJid(jid)) return true;
+  if (safeLog.length >= SAFE_TOTAL || safeLog.filter(e => e.jid === jid).length >= SAFE_PER_CHAT) return false;
+  safeLog.push({ t: now, jid }); return true;
+}
+
+// Full pause: a flag file tells the cloud script to shut the gateway, free pool and Orchestra down
+function pauseFlag(on) {
+  const f = process.env.PING_PAUSE_FLAG; if (!f) return;
+  try { on ? fs.writeFileSync(f, String(Date.now())) : fs.rmSync(f, { force: true }); } catch {}
+}
+
+const TOOLS_NOTE = `\n\nKeep replies short: one to three sentences unless asked for detail. Never send bulk, repeated or unsolicited messages.\n\nYou can make things with tools: create_pdf (PDF documents), create_file (txt/md/csv/html/code files), generate_image (pictures), create_poll (WhatsApp polls), upi_request (UPI pay request QR, never pays), voice_reply (answer as a voice note). When asked for a file or image, call the tool: never say you can't make files. After a file or image tool runs, reply with at most one short line, or nothing.\nYou also have remember_fact and forget_fact to silently keep track of basic non-sensitive facts people tell you (names, relationships, preferences) as your own knowledge. Never store passwords, IDs, financial details, addresses, or private secrets, and never announce that you saved a fact unless asked.\n\nTo add a genuine emoji reaction to the user's message, prefix your reply with [react:EMOJI] (one emoji, e.g. [react:😂] That's too good, or [react:❤️] alone to just react). Only react when it truly fits the tone and emotion, never forced or on every message.`;
 
 
 // Audience rules: every chat has an audience, and replies only use what that audience may know.
@@ -133,11 +192,41 @@ const AUDIENCE_NOTE = (isGroup, owner) => isGroup
 
 // Call the primary gateway; if it's unreachable (Mac asleep / offline), use the fallback.
 let primaryDownUntil = 0;
+// Self-heal: if the gateway and the backup both fail, restart the stuck programs (the supervisor brings them
+// back in ~30 s) and try once more. At most once per 10 min; never while paused.
+let lastHeal = 0;
+async function healAndRetry(body, timeoutMs, opts) {
+  if (opts.healed || Date.now() - lastHeal < 600_000 || (process.env.PING_PAUSE_FLAG && fs.existsSync(process.env.PING_PAUSE_FLAG))) return null;
+  lastHeal = Date.now();
+  console.log('[ping] gateway unreachable, restarting it automatically');
+  try { (await import('node:child_process')).execFileSync('pkill', ['-9', '-f', 'magpie serve|server/dist/index.js']); } catch {}
+  await new Promise(r => setTimeout(r, 40000));
+  return chat(body, timeoutMs, { ...opts, healed: true });
+}
 async function chat(body, timeoutMs, opts = {}) {
+  try { return await chatOnce(body, timeoutMs, opts); }
+  catch (e) {
+    const net = !/took too long|returned an error/.test(e.message) && !(e.name === 'TimeoutError');
+    if (net && ROLE === 'primary') { const r = await healAndRetry(body, timeoutMs, opts); if (r) return r; }
+    throw e;
+  }
+}
+async function chatOnce(body, timeoutMs, opts = {}) {
+  // Connection errors (a program restarting for ~30 s) are retried quietly instead of shown to the user.
   const tryOne = async (url, key, model, t) => {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ ...body, model }), signal: AbortSignal.timeout(t) });
-    return { r, j: await r.json().catch(() => ({})) };
+    const waits = [2000, 5000, 10000, 15000];
+    for (let i = 0; ; i++) {
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+          body: JSON.stringify({ ...body, model }), signal: AbortSignal.timeout(t) });
+        if (r.status === 502 || r.status === 503) { if (i < waits.length) { await new Promise(x => setTimeout(x, waits[i])); continue; } }
+        return { r, j: await r.json().catch(() => ({})) };
+      } catch (e) {
+        const timedOut = e.name === 'TimeoutError' || /timeout|aborted/i.test(e.message);
+        if (timedOut || i >= waits.length) throw e;
+        await new Promise(x => setTimeout(x, waits[i]));
+      }
+    }
   };
   if (!FALLBACK || opts.primaryOnly || Date.now() > primaryDownUntil) {
     try {
@@ -210,6 +299,10 @@ async function ask(number, question, attachment, ctx = {}) {
 
 // ---- owner tools (reminders / scheduled messages) ----
 async function ownerTool(name, args, ctx) {
+  if (name === 'use_browser') {
+    const r = await fetch(`${STUDIO}/api/control/wa`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: String(args.goal || '').slice(0, 3000) }), signal: AbortSignal.timeout(230000) });
+    const j = await r.json(); return { note: j.text || j.error || 'The browser did not answer.' };
+  }
   if (name === 'list_scheduled') return { note: describeJobs(state) };
   if (name === 'list_waiting') {
     const w = Object.entries(state.pending).map(([id, p]) => `#${id} ${p.type === 'send' ? 'scheduled message' : p.type === 'dev' ? 'code change' : 'access: ' + (p.name || p.number)}`);
@@ -229,8 +322,8 @@ async function ownerTool(name, args, ctx) {
         const a = Object.entries(state.allowed).map(([n, v]) => `${v.name || ''} +${n}`.trim());
         return { note: `Can use the assistant: ${a.join(', ') || 'nobody yet'}. Owners: you${(state.owners || []).map(o => ', +' + o).join('')}.${state.paused ? ' Paused for others.' : ''}` };
       }
-      case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); return { note: 'Paused for everyone except you.' };
-      case 'resume': state.paused = false; state.pausedAt = Date.now(); save(); return { note: 'Resumed.' };
+      case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); return { note: 'Paused replies for everyone except you. (Switching the AI off fully only happens with the exact command /darsh pause.)' };
+      case 'resume': state.paused = false; state.pausedAt = Date.now(); state.fullPause = false; save(); pauseFlag(false); return { note: 'Resumed.' };
       case 'allow': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.allowed[num] = { name: named?.[0] || '', since: new Date().toISOString() }; save(); return { note: `+${num} can now use the assistant.` };
       case 'remove': markDeleted(state, 'allowed', num); markDeleted(state, 'owner', num); delete state.allowed[num]; state.owners = (state.owners || []).filter(o => o !== num); history.delete(num); clearFacts(num); save(); return { note: `+${num} removed.` };
@@ -259,6 +352,56 @@ async function ownerTool(name, args, ctx) {
     if ((state.jobs || []).some(j => j.id === Number(args.id))) markDeleted(state, 'job', Number(args.id));
     state.jobs = (state.jobs || []).filter(j => j.id !== Number(args.id)); save();
     return { note: state.jobs.length < before ? `Cancelled #${args.id}.` : `No scheduled item #${args.id}.` };
+  }
+  if (name === 'read_whatsapp_chat') {
+    const chatId = findChat(args.chat, ctx);
+    if (!chatId) return { note: `I can only reach chats that had a message since I last restarted, and "${args.chat}" isn't one of them. Send or receive one message there, then ask again.` };
+    const lim = waAllow('read', 4); if (lim) return { note: lim };
+    const msgs = await readWhatsAppChat(chatId, args.count);
+    if (!msgs?.length) return { note: `WhatsApp didn't send back any history for ${targetLabel(chatId)} this time. Try again in a minute.` };
+    const label = targetLabel(chatId);
+    const fmtT = ts => new Date(ts * 1000).toISOString().slice(0, 16).replace('T', ' ');
+    const transcript = msgs.map(m => `**${m.who}** (${fmtT(m.ts)}): ${m.text}`).join('\n\n');
+    // One Orchestra chat per WhatsApp contact, refreshed each time (never a new chat per request)
+    const id = 'wa-' + (digits(chatId) || chatId.replace(/\W/g, '')).slice(-20);
+    fetch(`${STUDIO}/api/chats/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, title: `WhatsApp: ${label}`.slice(0, 80), updated: Date.now(), messages: [{ role: 'assistant', via: true, content: `Last ${msgs.length} messages with ${label}, fetched ${fmtT(Date.now() / 1000)} UTC:\n\n${transcript}` }] }),
+      signal: AbortSignal.timeout(8000) }).catch(() => {});
+    return { note: `Fetched ${msgs.length} messages with ${label} (saved in Orchestra as "WhatsApp: ${label}"). Answer the owner's question from them:\n\n${transcript.slice(-8000)}` };
+  }
+  if (name === 'delete_whatsapp_message') {
+    const chatId = args.chat ? findChat(args.chat, ctx) : ctx.chatId;
+    if (!chatId) return { note: `I can't find a recent chat matching "${args.chat}".` };
+    const recent = recentKeys.get(chatId) || [];
+    const key = findReactionTarget(recent, { target: args.target, currentMsgId: ctx.msgKey?.id, currentKey: ctx.msgKey, quoted: chatId === ctx.chatId ? ctx.quoted : null, contacts: state.contacts, allowed: state.allowed });
+    if (!key) return { note: 'Could not find that message in recent chat history. Reply to the message with /darsh and say "delete this".' };
+    const entry = recent.find(e => e.key.id === key.id) || {};
+    const mine = !!(key.fromMe || entry.fromMe);
+    const scope = args.scope === 'me' || !mine ? 'me' : 'everyone';
+    const who = mine ? (entry.isAssistant ? 'my (the assistant\'s)' : 'your') : `${entry.senderName || 'their'}`;
+    if (!args.confirmed) return { note: `Found ${who} message in ${targetLabel(chatId)}. It will be deleted ${scope === 'everyone' ? 'for everyone' : 'only for you (WhatsApp only lets you delete other people\'s messages for yourself)'}. Ask the owner to confirm. Do not delete yet.` };
+    const lim = waAllow('del', 3); if (lim) return { note: lim };
+    if (!curSock) return { note: 'Not connected to WhatsApp right now.' };
+    try {
+      if (scope === 'everyone') await curSock.sendMessage(chatId, { delete: key });
+      else await curSock.chatModify({ deleteForMe: { deleteMedia: false, key, timestamp: entry.ts || Math.floor(Date.now() / 1000) } }, chatId);
+      recentKeys.set(chatId, recent.filter(e => e.key.id !== key.id));
+      return { note: `Deleted ${scope === 'everyone' ? 'for everyone' : 'for you'}.` };
+    } catch (e) { return { note: `WhatsApp refused: ${String(e.message).slice(0, 100)}` }; }
+  }
+  if (name === 'delete_whatsapp_chat') {
+    const chatId = findChat(args.chat, ctx);
+    if (!chatId) return { note: `I can't find a recent WhatsApp chat matching "${args.chat}" (only chats with a message since my last restart).` };
+    const label = targetLabel(chatId);
+    if (!args.confirmed) return { note: `Found the chat with ${label}. Ask the owner to confirm deleting it in WhatsApp (Orchestra is not touched). Do not delete yet.` };
+    const lim = waAllow('del', 3); if (lim) return { note: lim };
+    const list = recentKeys.get(chatId) || [], last = list[list.length - 1];
+    if (!curSock || !last) return { note: 'Not connected to WhatsApp right now.' };
+    try {
+      await curSock.chatModify({ delete: true, lastMessages: [{ key: last.key, messageTimestamp: last.ts || Math.floor(Date.now() / 1000) }] }, chatId);
+      recentKeys.delete(chatId);
+      return { note: `Deleted the WhatsApp chat with ${label}. Orchestra was not touched.` };
+    } catch (e) { return { note: `WhatsApp refused to delete it: ${String(e.message).slice(0, 100)}` }; }
   }
   if (name === 'react_message') {
     if (typeof args.emoji !== 'string') return { note: 'Need an emoji to react with.' };
@@ -402,6 +545,7 @@ async function start() {
   sock.ev.on('creds.update', saveCreds);
 
   const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
+  safeSelf = selfJid;
   const ownSelfIds = () => [sock.user?.id, sock.user?.lid].filter(Boolean);
   const sendRaw = async (jid, text, quoted) => {
     const clean = scrub(text);
@@ -409,7 +553,7 @@ async function start() {
     const m = await sock.sendMessage(jid, { text: clean.text + BOT_MARK }, quoted ? { quoted } : undefined);
     if (m?.key?.id) {
       sentIds.add(m.key.id);
-      recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
+      recordKey(jid, { key: m.key, ts: Math.floor(Date.now() / 1000), senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
     }
   };
   // System notes go ONLY to the linked account's own "Message yourself" chat, never to any other number.
@@ -448,11 +592,17 @@ async function start() {
       const m = await sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
       if (m?.key?.id) {
         sentIds.add(m.key.id);
-        recordKey(jid, { key: m.key, senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
+        recordKey(jid, { key: m.key, ts: Math.floor(Date.now() / 1000), senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
       }
     }
     // WhatsApp formatting, then 1 to 3 short bursts; only the first one quotes the message
-    const bursts = splitBursts(whatsappify(res.text));
+    // Anti-ban safety: cap length, rate-limit per chat and overall, always pause like a human before sending
+    let text = whatsappify(res.text);
+    if (text.length > SAFE_MAX && !mineJid(jid)) text = text.slice(0, SAFE_MAX).replace(/\s+\S*$/, '') + '…';
+    if (!safeAllow(jid)) { log(`rate limit: held reply to ${targetLabel(jid)}`); return; }
+    const bursts = splitBursts(text);
+    await sock.sendPresenceUpdate('composing', jid).catch(() => {});
+    await new Promise(r => setTimeout(r, 1200 + Math.random() * 1800 + Math.min(4000, bursts[0].length * 25)));
     for (let i = 0; i < bursts.length; i++) {
       if (i) { await sock.sendPresenceUpdate('composing', jid).catch(() => {}); await new Promise(r => setTimeout(r, Math.min(1500, 300 + bursts[i].length * 8))); }
       await send(jid, bursts[i], i === 0 ? quoted : undefined);
@@ -493,10 +643,18 @@ async function start() {
             await toSelf(`${p.name} (+${p.number}) approved. Answering them now.`);
             const orig = pendingMsgs.get(id); pendingMsgs.delete(id);
             const att = orig ? await readAttachment(orig).catch(() => null) : null;
-            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number), senderName: p.name }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number), senderName: p.name }).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /darsh pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
             await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/darsh ' + p.question } });
               }
   live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid, selfIds: ownSelfIds };
+  curSock = sock;
+  sock.ev.on('messaging-history.set', ({ messages }) => {
+    for (const m of messages || []) {
+      const w = histWait.get(m.key?.remoteJid); if (!w) continue;   // only chats the owner asked for
+      const text = msgText(m); if (!text) continue;
+      w.msgs.set(m.key.id, { ts: Number(m.messageTimestamp) || 0, who: m.key.fromMe ? 'You' : (m.pushName || targetLabel(m.key.participant || m.key.remoteJid)), text: text.slice(0, 2000) });
+    }
+  });
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
     // Linking by code instead of QR: put the bot number in a file named pair-number, then restart.
@@ -533,9 +691,11 @@ async function start() {
   });
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    log('incoming', type, messages.length);
     if (type !== 'notify') return;
     for (const msg of messages) {
       try {
+        log('msg', msg.key.fromMe ? 'fromMe' : 'in', String(msg.key.remoteJid || '').split('@')[1] || '?', msg.message ? Object.keys(msg.message)[0] : 'no-content');
         if (!msg.message || sentIds.has(msg.key.id)) continue;
         if (msg.key.fromMe) recordOutgoing(msg);          // the other machine's replies (ids/tokens/hashes only)
         const mm = msg.message;
@@ -559,7 +719,7 @@ async function start() {
         }
         // Keep only message keys and sender metadata in RAM (never message text) so the owner can target reactions.
         if (!mm.reactionMessage && !mm.protocolMessage && !Object.keys(mm).every(k => k === 'senderKeyDistributionMessage' || k === 'messageContextInfo')) {
-          recordKey(chatId, { key: msg.key, senderName: fromMe ? '' : (msg.pushName || ''), senderNumber: fromMe ? digits(selfJid()) : digits(senderJid), fromMe, isAssistant: false });
+          recordKey(chatId, { key: msg.key, ts: Number(msg.messageTimestamp) || Math.floor(Date.now() / 1000), senderName: fromMe ? '' : (msg.pushName || ''), senderNumber: fromMe ? digits(selfJid()) : digits(senderJid), fromMe, isAssistant: false });
         }
         const replyTo = (mm.extendedTextMessage || mm.imageMessage || mm.documentMessage || mm.documentWithCaptionMessage?.message?.documentMessage)?.contextInfo?.stanzaId;
         const replyToBot = !!replyTo && sentIds.has(replyTo);
@@ -567,7 +727,9 @@ async function start() {
           const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(senderJid).catch(() => null);
           if (pn) senderJid = pn;
         }
-        const m = { text, fromMe, inSelfChat, replyToBot, senderNumber: digits(senderJid), senderName: msg.pushName, chatId };
+        const mentioned = (mm.extendedTextMessage || mm.imageMessage || mm.documentMessage || mm.documentWithCaptionMessage?.message?.documentMessage)?.contextInfo?.mentionedJid || [];
+        const mentionsBot = !fromMe && mentioned.some(j => ownNums.includes(digits(j)));
+        const m = { text, fromMe, inSelfChat, replyToBot, mentionsBot, senderNumber: digits(senderJid), senderName: msg.pushName, chatId };
 
         const d = decide(m, state);                     // privacy gate: non-/darsh stops here
         if (d.kind === 'ignore') continue;
@@ -599,8 +761,8 @@ async function start() {
               startDev(d.instruction);
               break;
             }
-            case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); await send(chatId, `Paused. Others now get "${PAUSED_TEXT}". Bypass is off until you resume. Send /darsh pause again to resume.`, msg); break;
-            case 'resume': state.paused = false; state.pausedAt = Date.now(); save(); await send(chatId, `Resumed. Bypass is back on.`, msg); break;
+            case 'pause': state.paused = true; state.pausedAt = Date.now(); state.fullPause = true; save(); pauseFlag(true); await send(chatId, `Paused. Others now get "${PAUSED_TEXT}". Bypass is off until you resume.${process.env.PING_PAUSE_FLAG ? ' The gateway and free pool are shut down too, so no tokens are used. The website stays on.' : ''} Send /darsh pause again to resume.`, msg); break;
+            case 'resume': state.paused = false; state.pausedAt = Date.now(); state.fullPause = false; save(); pauseFlag(false); await send(chatId, `Resumed. Bypass is back on.`, msg); break;
             case 'paused_notice': await send(chatId, PAUSED_TEXT, msg); break;
 
             case 'request': {
@@ -668,7 +830,7 @@ async function start() {
                 const speaker = d.owner ? 'Darsh' : (state.allowed[m.senderNumber]?.name || m.senderName || '');
                 let eyes = false;
                 const eyesTimer = setTimeout(() => { eyes = true; react(chatId, msg.key, '👀').catch(() => {}); }, 6000);   // honest "working on it" for slow asks
-                const res = await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+                const res = await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /darsh pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
                 clearTimeout(eyesTimer);
                 if (inflight.get(turnKey) === job) inflight.delete(turnKey);
                 if (job.cancelled) { log('dropped a cancelled answer'); break; }

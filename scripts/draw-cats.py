@@ -56,6 +56,15 @@ S['moving']=t(800,100,'moved out. rent is now zero-ish.',R,50)+box(110,400,290,2
   cat(740,380,1.25,'happy','w','M-52 92 C-72 104 -74 122 -60 130','M52 92 C74 78 78 62 70 46')+p('M812 452 L900 250',9)+p('M900 250 C840 200 860 150 920 156 C985 150 990 220 930 250 Z',8,K,'#ffe9b8')+t(918,215,'data',K,28)+arrow(560,720,1080,720,O)+t(820,770,'the chats came too',O,34)+\
   p('M1130 630 L1130 410 L1290 290 L1450 410 L1450 630 Z',9,K,'#fff')+p('M1250 630 L1250 510 L1330 508 L1330 630',7)+t(1290,450,'tiny VM',K,38)+t(1290,700,'Jakarta, free size',B,36)
 S['bye']=loaf(330,430,1.1,'happy','w')+cat(800,370,1.35,'happy','o','M-52 92 C-70 104 -72 122 -60 130','M52 92 C96 70 112 40 108 4')+p('M962 330 q22 14 18 40 M986 310 q32 22 26 62',6,O)+cat(1230,420,1.05,'cool','flat')+t(800,130,'ok bye. /darsh if u need me',R,50)+p('M180 648 L1420 644',6)+t(330,710,'bread',B,30)+t(800,710,'ping',B,30)+t(1230,710,'management',B,30)
+S['browser']=t(800,95,'one browser. two sets of paws.',R,52)+box(430,170,740,480)+p('M432 236 L1168 233',6)+''.join(f'<circle cx="{x}" cy="204" r="9" fill="{c}" stroke="#111" stroke-width="4"/>' for x,c in[(462,'#ff9a8f'),(492,'#ffd98a'),(522,'#a8e0a0')])+box(560,186,470,36,'www.very-important-cat-facts',22)+\
+  t(800,300,'Cats: still correct about everything',K,30)+p('M500 340 L760 338 M500 376 L720 374 M500 412 L750 410',6,G)+box(850,330,250,130)+g(975,392,.45,head('cool','flat'))+box(690,520,220,70,'buy 900 cans',28,R)+\
+  cat(235,400,1.15,'side','w','M-52 92 C-84 104 -92 126 -88 146','M52 92 C110 96 160 100 214 112',tail=0)+t(235,680,'ping',B,36)+cat(1370,400,1.15,'dot','wob','M-52 92 C-110 96 -160 104 -216 130','M52 92 C84 104 92 126 88 146')+t(1370,680,'you',B,36)+\
+  arrow(800,735,800,604,O)+t(800,780,'asks before buying the cans',O,36)
+S['devices']=t(800,95,'one cat, every screen you own',R,52)+cat(800,330,1.4,'cool','w','M-52 92 C-100 76 -124 52 -140 22','M52 92 C100 76 124 52 140 22',tail=0)+\
+  p('M120 560 L130 400 L390 398 L400 560 Z',8,K,'#fff')+p('M90 566 L430 563 L412 590 L108 592 Z',8,K,'#fff')+t(260,495,'mac',K,36)+box(160,170,270,170,'windows',36)+p('M280 340 L270 384 L324 384 L314 340',7)+\
+  box(1170,170,270,170)+t(1305,250,'linux',K,36)+t(1305,300,'>_',B,34)+p('M1290 340 L1280 384 L1334 384 L1324 340',7)+p('M1210 400 L1330 398 Q1346 400 1346 416 L1344 610 Q1342 626 1328 626 L1212 626 Q1196 624 1196 610 L1196 416 Q1196 402 1210 400 Z',8,K,'#fff')+t(1271,525,'android',K,28)+\
+  ''.join(p(f'M{a} {b} Q{(a+c)//2} {(b+d)//2-30} {c} {d}',5,O,x='stroke-dasharray="4 18"') for a,b,c,d in[(590,350,445,260),(600,400,420,470),(1010,350,1155,260),(1000,400,1180,490)])+\
+  box(690,660,220,84)+'<rect x="712" y="682" width="76" height="40" rx="20" fill="#fff" stroke="#111" stroke-width="6"/><circle cx="733" cy="702" r="13"/>'+t(845,713,'off',R,36)+t(800,792,'the switch lives on the device, not in the cloud',B,34)
 out=sys.argv[1]; os.makedirs(out,exist_ok=True); only=sys.argv[2:]
 C='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 def render(n):

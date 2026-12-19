@@ -54,6 +54,8 @@ It started on my laptop. Now it lives in the cloud and my laptop can stay shut.
   OpenRouter and more), rotated automatically.
 - **Orchestra**, a chat app with a "factory" that splits bigger jobs across several models, and a
   live map that shows every request as it moves.
+- **A shared browser** that Ping and I use together, live, from Orchestra.
+- **My devices**, paired one by one: Mac, Windows, Linux and Android.
 - **Ping**, an assistant inside my own WhatsApp that only reads messages starting with `/darsh`.
 - **pingbot.pages.dev**, a public landing page, with Orchestra behind a passcode at `/app`.
 
@@ -71,12 +73,15 @@ flowchart TD
       P["Ping, WhatsApp bot"]
       G["Gateway: roles, failover, memory, tools"]
       FP["Free pool"]
+      B2["Shared browser, walled off"]
       O --> G
+      O --> B2
       P --> G
       G --> FP
     end
     Web["pingbot.pages.dev"] -->|"/app with passcode"| O
     W["WhatsApp"] --> P
+    D["Paired devices"] -->|"ask for work"| O
     A["Coding agents and OpenAI clients"] -->|"/v1 with key"| G
     G --> S1["ChatGPT"]
     G --> S2["Copilot and Gemini"]
@@ -171,13 +176,51 @@ beyond chatting: run commands on your Mac (only after you approve with your code
 hours, in ask, safe or auto mode), look through your past chats, and delete chats after you
 confirm. The same works on WhatsApp through `/ping`.
 
-Mac commands run inside a macOS sandbox that the system itself enforces: they can only write in
+Unless you switch on full control (see Devices below), Mac commands run inside a macOS sandbox that the system itself enforces: they can only write in
 `~/Orchestra-Workspace`, cannot read keys, sign-ins, browser data, Documents or Desktop, have no
 internet, get a clean environment without secrets, and stop after 60 seconds.
 
 <p align="center">
   <img src="assets/cat-sandbox.png" alt="A cat sitting in a box labelled SANDBOX; secrets, Documents, internet and sudo are crossed out" width="80%">
 </p>
+
+**Screens.** Ping has its own browser in the cloud, and I can watch it work, click, type, scroll and
+switch tabs in the same window. Tell it what to do in the box under the picture, in a chat, or with
+`/ping use the browser to ...` on WhatsApp.
+
+<p align="center">
+  <img src="assets/cat-browser.png" alt="Two cats, Ping and you, sharing one browser window with a button that says buy 900 cans" width="80%">
+</p>
+
+- **It asks first.** Buying, sending, posting and deleting wait for a yes. It spots these mostly by
+  what the button says, so an oddly named one could slip through. Keep an eye on it.
+- **It never types passwords or card numbers.** That part gets handed back to you in the live view.
+- **Pages can't boss it around.** Text on a website is treated as information, not as orders.
+- **It's walled off.** It runs as its own user, with no way to reach the gateway, its files or
+  private networks.
+- Some sites block automated browsers. It doesn't pretend to be human and doesn't solve CAPTCHAs.
+
+**Devices.** Screens also has **Add a device**. It gives you one command and a code that works once,
+for ten minutes. After that, Ping can work on that device when you ask.
+
+<p align="center">
+  <img src="assets/cat-devices.png" alt="A cat in sunglasses connected to a Windows PC, a Mac, a Linux machine and an Android phone; the switch below is off" width="80%">
+</p>
+
+- **Full control starts off**, and can only be switched on at the device itself. Nobody can flip it
+  from the cloud, not even with the Orchestra passcode.
+- **Off** means sandboxed commands on a Mac, or on Linux where bubblewrap works. Windows and Android
+  have no sandbox here, so nothing runs on them until you switch full control on.
+- **On** means commands run as you, and Ping can see and use the screen. Those pictures go to the AI
+  model, so only switch it on where you're fine with that.
+- Risky commands always ask, and the ones that wipe a disk or a home folder are blocked. For screen
+  jobs you approve the job once, not every click.
+
+| Device | Tested so far |
+|---|---|
+| Mac | sandbox, full control, screenshots, clicks and typing |
+| Linux | commands with full control; not the screen. Ubuntu 24.04 blocks the sandbox |
+| Windows, Android | written, not tested yet |
 
 **Usage.** A page showing how much of each subscription is left this month, the free pool's tokens
 and calls per model. It reads logs the gateway already keeps, so it costs no AI calls.
@@ -215,6 +258,7 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 | `/darsh make a poll: pizza, biryani or momos` | sends a poll |
 | `/darsh upi request 250 for tickets` | sends a pay link and QR (it never pays) |
 | `/darsh change your code so ...` | edits itself, runs tests, rolls back if anything breaks |
+| `/darsh use the browser to ...` | does it in the shared browser (owner only) |
 | `/darsh stop` | drops the answer it was writing |
 
 <details>
@@ -374,6 +418,12 @@ everything moved there. The new server was tested with WhatsApp switched off fir
 account connected from two places is asking for trouble. The first switch rolled itself back when a
 check failed; the second took about a minute.
 
+**Giving it eyes and paws.** Ping could talk about websites but not use them, so it got a browser,
+squeezed into the same small server. Then every device, not just the Mac. The funniest bug was
+macOS itself: the helper showed up in the permission list as just "node", and I kept allowing the
+wrong thing. Now it has its own name, Orchestra Helper, and it passed its typing test by writing
+"meow".
+
 **Making it faster, not dumber.** The first factory test took 75 seconds. About 19 of that was one
 slow website during research, not the models. Pages now get 4 seconds and the same job takes 53,
 on the same top models. Asking the planner to think less saved a second or two and made the plans
@@ -412,6 +462,8 @@ different providers, one account each.
 
 ```text
 assets/    banner and cats
+browser/   the shared browser service and its installer
+devices/   the device helper, plus pairing and approvals
 docs/      setup notes and lessons
 memory/    shared-memory rules for agents
 ping/      the WhatsApp assistant, its guard, tools, tests and personality

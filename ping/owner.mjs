@@ -8,6 +8,9 @@ import { digits } from './rules.mjs';
 
 export const OWNER_TOOL_SPECS = [
   { type: 'function', function: {
+      name: 'use_browser', description: "Use the owner's shared live browser to do something on websites: open pages, search, compare, fill in forms. Only when the owner asks for browsing that web_search or read_webpage cannot do. Pass the whole goal in the owner's words. It returns the result, or a question to pass on. If it asks for approval, tell the owner exactly how to reply (/ping yes or /ping no).",
+      parameters: { type: 'object', properties: { goal: { type: 'string' } }, required: ['goal'] } } },
+  { type: 'function', function: {
       name: 'schedule_reminder', description: "Remind the owner later by WhatsApp message in their own chat.",
       parameters: { type: 'object', properties: {
         when: { type: 'string', description: 'Exact local date-time, ISO 8601 with offset, e.g. 2026-12-02T07:00:00+05:30' },
@@ -41,6 +44,23 @@ export const OWNER_TOOL_SPECS = [
   { type: 'function', function: {
       name: 'cancel_scheduled', description: 'Cancel a reminder or scheduled message by its number.',
       parameters: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] } } },
+  { type: 'function', function: {
+      name: 'read_whatsapp_chat', description: 'Read the recent messages of one WhatsApp chat, only when the owner explicitly asks to read or check a chat. Fetches them on demand (nothing is stored in bulk) and files them into one Orchestra chat for that contact.',
+      parameters: { type: 'object', properties: {
+        chat: { type: 'string', description: 'Who: a saved contact name, a person\'s name as shown in WhatsApp, a phone number, or "this" for the current chat' },
+        count: { type: 'number', description: 'How many recent messages, 10 to 100 (default 40)' } }, required: ['chat'] } } },
+  { type: 'function', function: {
+      name: 'delete_whatsapp_message', description: 'Delete one specific WhatsApp message (not the whole chat). Only when the owner explicitly asks. Own messages can be deleted for everyone; anyone else\'s only for the owner ("for me"). First call without confirmed to see which message was found and ask the owner; call again with confirmed=true only after a clear yes.',
+      parameters: { type: 'object', properties: {
+        target: { type: 'string', description: 'Which message: "quoted" (owner replied to it), "last", "me" (owner\'s last message), "assistant" (your last message), or a sender name' },
+        chat: { type: 'string', description: 'Which chat: "this" (default) or a contact name / number' },
+        scope: { type: 'string', enum: ['everyone', 'me'], description: '"everyone" (only works for the owner\'s or your own messages) or "me" (hide it just for the owner)' },
+        confirmed: { type: 'boolean', description: 'true only after the owner explicitly confirmed' } }, required: ['target'] } } },
+  { type: 'function', function: {
+      name: 'delete_whatsapp_chat', description: 'Delete a whole chat in WhatsApp (only in WhatsApp, never in Orchestra). Only when the owner explicitly asks. First tell the owner which chat you found and ask them to confirm; call again with confirmed=true only after they clearly say yes.',
+      parameters: { type: 'object', properties: {
+        chat: { type: 'string', description: 'Who: contact name, WhatsApp name, or phone number' },
+        confirmed: { type: 'boolean', description: 'true only after the owner explicitly confirmed this deletion' } }, required: ['chat'] } } },
   { type: 'function', function: {
       name: 'react_message', description: 'Add an emoji reaction to a specific message in the current chat (or "" to remove). Use when the owner asks to react to a message.',
       parameters: { type: 'object', properties: {
