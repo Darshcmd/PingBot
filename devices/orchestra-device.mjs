@@ -7,6 +7,7 @@
 //   node orchestra-device.mjs --forget        remove this device's key and autostart
 //   node orchestra-device.mjs                 run
 import { spawn, execFile, execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -129,6 +130,81 @@ const D = {
     open(a) { if (/^https?:\/\/[^\s'"`$\\]+$/i.test(a.target)) return sh('adb', ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', `'${a.target}'`]); if (!/^[\w.]+$/.test(a.target)) throw new Error('use the app package name or a web address'); return sh('adb', ['shell', 'monkey', '-p', a.target, '-c', 'android.intent.category.LAUNCHER', '1']); },
   },
 }[OS];
+
+// ── Gate: what the assistant may do on the screen without your yes. Checked here, on the device, so it holds whatever the AI was talked into. ──
+const RISKY = /\b(buy|purchase|pay|order|checkout|check out|place|book|reserve|donate|subscribe|unsubscribe|send|post|publish|tweet|reply|comment|share|submit|delete|remove|discard|erase|empty|trash|bin|format|reset|restore|replace|overwrite|transfer|withdraw|sign ?up|register|create account|agree|accept|allow|grant|authori[sz]e|confirm|apply|save|install|uninstall|update|run|open anyway|unlock|turn (on|off)|enable|disable|shut ?down|restart|quit|log ?out|sign ?out|follow|invite|call|deactivate|continue|ok|yes)\b/i;
+const APPS = /^(calculator|calendar|clock|contacts|notes|reminders|maps|weather|music|photos|preview|safari|google chrome|chrome|firefox|microsoft edge|msedge|arc|brave browser|textedit|notepad|spotify|news|stocks|books|podcasts|gedit|calc|mspaint)$/i;
+const SHELLS = /terminal|iterm|warp|ghostty|kitty|alacritty|hyper|console|konsole|xterm|powershell|pwsh|\bcmd\b|command prompt|termux|tmux|script editor|automator|spotlight|raycast|alfred|\brun\b|code|cursor|xcode/i;
+const NAV = new Set(['Tab', 'Escape', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Back', 'Recents']);
+const FIELD = /TextField|TextArea|ComboBox|SearchField/;
+const PEEK = `ObjC.import('ApplicationServices');ObjC.import('Cocoa');function run(a){const g=(e,k)=>{try{const v=Ref();return $.AXUIElementCopyAttributeValue(e,$(k),v)?null:v[0]}catch(_){return null}};
+const str=(e,k)=>{try{const v=g(e,k);return v?String(ObjC.unwrap(ObjC.castRefToObject(v))||''):''}catch(_){return ''}};
+const o={app:'',focus:'',sub:'',role:'',label:''};try{o.app=String(ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName)||'')}catch(_){}
+const s=$.AXUIElementCreateSystemWide(),f=g(s,'AXFocusedUIElement');if(f){o.focus=str(f,'AXRole');o.sub=str(f,'AXSubrole')}
+if(a.length>1){const z=$.NSScreen.screens.objectAtIndex(0).frame.size,r=Ref();if(!$.AXUIElementCopyElementAtPosition(s,a[0]/1000*z.width,a[1]/1000*z.height,r)){let e=r[0];for(let i=0;e&&i<5;i++){const R=str(e,'AXRole'),L=str(e,'AXTitle')||str(e,'AXDescription')||str(e,'AXHelp')||(/StaticText/.test(R)?str(e,'AXValue'):'');if(!o.role)o.role=R;if(L&&!o.label&&!/WebArea|Window|ScrollArea|Application/.test(R))o.label=L.slice(0,90);if(/Button|MenuItem|Link|CheckBox|PopUp|Tab$/.test(R)){o.role=R;break}if(/Window|Application|WebArea/.test(R))break;e=g(e,'AXParent')}}}
+return JSON.stringify(o)}`;
+async function peek(a) {
+  try {
+    if (OS === 'mac') return JSON.parse(await sh('/usr/bin/osascript', ['-l', 'JavaScript', '-e', PEEK, ...(a.type === 'click' ? [String(num(a.x)), String(num(a.y))] : [])]));
+    if (OS === 'windows') return { app: String(await ps(`Add-Type 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'; $p=0; [void][W]::GetWindowThreadProcessId([W]::GetForegroundWindow(),[ref]$p); (Get-Process -Id $p).ProcessName`)).trim() };
+    if (OS === 'linux') return { app: String(await sh('xdotool', ['getactivewindow', 'getwindowname'])).trim() };
+  } catch {}
+  return { app: '' };
+}
+let typed = '', blindUntil = 0;
+const asks = new Map();
+/** '' = go ahead, { no } = never, { ask, blind } = needs the owner's yes. `see` is what peek() found. */
+export function gate(a, see, { before = '', blindOk = false } = {}) {
+  const app = see.app || 'the app in front', shell = SHELLS.test(see.app || ''), mods = (a.mods || []).map(m => String(m).toLowerCase()).filter(m => ['cmd', 'ctrl', 'alt', 'shift'].includes(m));
+  const blind = what => blindOk ? '' : { ask: `${what} freely for 10 minutes (on this screen I can't read what the buttons and fields are)`, blind: true };
+  if (a.type === 'scroll') return '';
+  if (a.type === 'open') {
+    const t = a.target.trim();
+    if (/^https?:\/\//i.test(t)) return t.length > 400 ? { no: 'that address is too long' } : '';
+    if (/[\/\\~:;|&$`"'<>]|^[-.]|\.(app|exe|bat|cmd|ps1|vbs|js|sh|command|scpt|workflow|msi|lnk|pkg|dmg|jar|py)$/i.test(t)) return { no: 'only an app name or a web address can be opened' };
+    return APPS.test(t) ? '' : { ask: `open the app "${t.slice(0, 60)}"` };
+  }
+  if (a.type === 'click') {
+    const label = (see.label || '').trim(), button = /Button|MenuItem|Link|CheckBox|PopUp|Tab$/.test(see.role || '');
+    if (RISKY.test(label)) return { ask: `click "${label}" in ${app}` };
+    if (button && !/[\p{L}\p{N}]/u.test(label)) return { ask: `click a button with no name in ${app}` };
+    if (button || FIELD.test(see.role || '') || /MenuBarItem|StaticText|Row|Cell/.test(see.role || '') && label) return '';
+    return blind('click');
+  }
+  const one = a.type === 'key' && a.key.length === 1 && !mods.some(m => m !== 'shift');
+  if (a.type === 'type' || one) {
+    const text = a.type === 'type' ? a.text : a.key, line = before + text, show = `"${text.slice(0, 160)}${text.length > 160 ? '…' : ''}"`;
+    if (WIPE.test(line) || WIPE.test(line.replace(/\s+/g, ' '))) return { no: 'that command would wipe data, so it never runs here' };
+    if (/Secure/.test(see.sub || '')) return { no: 'this is a password field: ask the owner to fill it in' };
+    if (/[\x00-\x1f\x7f]/.test(text)) return { ask: `type several lines into ${app}: ${show}` };
+    if (shell) return { ask: `type ${show} into ${app}` };
+    return FIELD.test(see.focus || '') ? '' : blind('click and type');
+  }
+  if (WIPE.test(before)) return { no: 'that command would wipe data, so it never runs here' };
+  const combo = [...mods, a.key].join('+');
+  if (!mods.length && NAV.has(a.key)) return '';
+  if (a.key === 'Tab' && combo === 'shift+Tab') return '';
+  if (mods.length === 1 && /^(cmd|ctrl)$/.test(mods[0]) && /^[acflz]$/i.test(a.key) && !(shell && mods[0] === 'ctrl' && !/^c$/i.test(a.key))) return '';
+  return { ask: `press ${combo} in ${app}${before ? ` after typing "${before.slice(-160)}"` : ''}` };
+}
+async function guarded(a) {
+  const { ok, by, ...rest } = a, sig = JSON.stringify(rest), see = by === 'owner' ? {} : await peek(a);
+  if (by === 'owner') { if (a.type === 'type' && WIPE.test(a.text)) return { code: 126, output: 'Blocked on this device for safety.' }; return null; }
+  const g = gate(a, see, { before: typed, blindOk: Date.now() < blindUntil });
+  if (g?.no) { if (a.type !== 'open') typed = ''; return { code: 126, output: 'Blocked on this device: ' + g.no }; }
+  if (!g) return null;
+  const was = ok && asks.get(ok); if (ok) asks.delete(ok);           // a yes works once, for this exact step on this exact screen
+  if (was) {
+    if (was.until > Date.now() && was.sig === sig && was.ask === g.ask) { if (g.blind) blindUntil = Date.now() + 600000; return null; }
+    return { code: 1, output: 'the screen changed since that was approved, look again' };
+  }
+  const token = randomBytes(9).toString('hex'); asks.clear(); asks.set(token, { sig, ask: g.ask, until: Date.now() + 600000 });
+  return { code: 77, output: g.ask, ask: token };
+}
+function remember(a) {     // what is on the current line, so Enter can show it and a wipe command typed in pieces is still seen
+  if (a.type === 'type') typed = /[\r\n]/.test(a.text) ? a.text.split(/[\r\n]/).pop() : (typed + a.text).slice(-2000);
+  else if (a.type === 'key') { if (a.key === 'Backspace') typed = typed.slice(0, -1); else if (['Enter', 'Return', 'Escape'].includes(a.key)) typed = ''; else if (a.key.length === 1 && !(a.mods || []).length) typed += a.key; }
+}
 async function gui(job) {
   if (!cfg.full) return { code: 126, output: 'Screen control is off. Switch it on here, on the device: node orchestra-device.mjs --full on' };
   try {
@@ -136,7 +212,9 @@ async function gui(job) {
     const a = { ...job.action, text: String(job.action?.text ?? '').slice(0, 4000), key: String(job.action?.key ?? ''), target: String(job.action?.target ?? '').slice(0, 500) };
     if (!['click', 'type', 'key', 'scroll', 'open'].includes(a.type)) return { code: 1, output: 'unknown action' };
     if (a.type === 'open' && (!a.target || /^-/.test(a.target))) return { code: 1, output: 'open what?' };
-    await D[a.type](a); return { code: 0, output: '' };
+    a.mods = Array.isArray(a.mods) ? a.mods.map(m => String(m).toLowerCase()) : [];
+    const stop = await guarded(a); if (stop) return stop;
+    await D[a.type](a); remember(a); return { code: 0, output: '' };
   } catch (e) { return { code: 1, output: e.message }; }
 }
 
@@ -195,7 +273,7 @@ for (;;) {
   try {
     cfg = { ...readCfg() };                       // --full on|off takes effect without a restart
     if (cfg.full && Date.now() - guiAt > 60000) { guiOk = D.ok(); guiAt = Date.now(); }
-    const H = { Authorization: `Bearer ${KEY}`, 'X-Device-Full': cfg.full ? '1' : '0', 'X-Device-Gui': cfg.full && guiOk ? '1' : '0' };
+    const H = { Authorization: `Bearer ${KEY}`, 'X-Device-Full': cfg.full ? '1' : '0', 'X-Device-Gui': cfg.full && guiOk ? '1' : '0', 'X-Device-Gate': '1' };
     const r = await fetch(`${BASE}/agent/next`, { headers: H, signal: AbortSignal.timeout(40000) });
     if (r.status === 204) continue;
     if (r.status === 401) { log('this device was removed in Orchestra'); await sleep(60000); continue; }

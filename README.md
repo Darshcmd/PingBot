@@ -192,8 +192,8 @@ switch tabs in the same window. Tell it what to do in the box under the picture,
   <img src="assets/cat-browser.png" alt="Two cats, Ping and you, sharing one browser window with a button that says buy 900 cans" width="80%">
 </p>
 
-- **It asks first.** Buying, sending, posting and deleting wait for a yes. It spots these mostly by
-  what the button says, so an oddly named one could slip through. Keep an eye on it.
+- **It asks first.** Buying, sending, posting and deleting wait for a yes, and so does any button with
+  no name on it. A button with a misleading name could still slip through, so keep an eye on it.
 - **It never types passwords or card numbers.** That part gets handed back to you in the live view.
 - **Pages can't boss it around.** Text on a website is treated as information, not as orders.
 - **It's walled off.** It runs as its own user, with no way to reach the gateway, its files or
@@ -213,8 +213,13 @@ for ten minutes. After that, Ping can work on that device when you ask.
   have no sandbox here, so nothing runs on them until you switch full control on.
 - **On** means commands run as you, and Ping can see and use the screen. Those pictures go to the AI
   model, so only switch it on where you're fine with that.
-- Risky commands always ask, and the ones that wipe a disk or a home folder are blocked. For screen
-  jobs you approve the job once, not every click.
+- Risky commands always ask, and the ones that wipe a disk or a home folder are blocked.
+- **Screen control has its own gate, on the device.** Enter, most shortcuts, anything typed into a
+  terminal, risky or nameless buttons and unfamiliar apps each wait for a yes. File paths are
+  refused. Wipe commands stay blocked even when typed in pieces. A yes works once, for that step.
+- Where it can't read what's under the pointer (many web pages, and every Windows, Linux or Android
+  screen), it asks before clicking and typing freely for ten minutes. During those ten minutes
+  Enter, shortcuts and terminals still ask, but a plain click there isn't checked.
 
 | Device | Tested so far |
 |---|---|
@@ -257,8 +262,9 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 | a voice note starting with `/darsh` | transcribes and answers |
 | `/darsh make a poll: pizza, biryani or momos` | sends a poll |
 | `/darsh upi request 250 for tickets` | sends a pay link and QR (it never pays) |
-| `/darsh change your code so ...` | edits itself, runs tests, rolls back if anything breaks |
+| `/darsh change your code so ...` | reads and edits its own code, runs its tests, undoes the change if anything breaks |
 | `/darsh use the browser to ...` | does it in the shared browser (owner only) |
+| `/darsh why didn't you reply?` | checks its own logs and today's usage (owner only) |
 | `/darsh stop` | drops the answer it was writing |
 
 <details>
@@ -283,9 +289,16 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 Ping runs from a data centre now, which looks more bot-like to WhatsApp, so it behaves carefully:
 
 - replies stay short (one to three sentences unless asked for more), and replies to others are capped
-- at most 6 replies per chat and 30 in total every 10 minutes; anything over is held back, never sent
+- at most 6 replies per chat and 30 in total every 10 minutes; anything over gets a ⏳ and waits its turn
 - it always shows "typing" and pauses a few seconds before answering, like a person
-- your own chat is never limited
+- your own chats with it are never limited
+
+### Keeping its head straight
+
+- It goes by your local time, not the server's, and knows how long a chat has been quiet.
+- Messages sent while it's reconnecting get answered too, if they're less than 30 minutes old.
+- Each message carries only the tools it's likely to need. That cut Ping's own share of every
+  request by more than half.
 
 ### Groups
 
@@ -423,6 +436,10 @@ squeezed into the same small server. Then every device, not just the Mac. The fu
 macOS itself: the helper showed up in the permission list as just "node", and I kept allowing the
 wrong thing. Now it has its own name, Orchestra Helper, and it passed its typing test by writing
 "meow".
+
+**The silent treatment.** One night Ping kept typing and never replied. It had the answers; its own
+spam limit was throwing them away without a word. The server also thought it was in London, so
+reminders were five and a half hours off. Now it waits its turn out loud and knows what time it is.
 
 **Making it faster, not dumber.** The first factory test took 75 seconds. About 19 of that was one
 slow website during research, not the models. Pages now get 4 seconds and the same job takes 53,

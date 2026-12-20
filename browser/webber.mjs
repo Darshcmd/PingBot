@@ -118,12 +118,22 @@ const SNAP = `function(max){
   return {url:location.href,title:document.title,scroll:Math.round(scrollY)+'/'+Math.max(0,document.documentElement.scrollHeight-innerHeight),elements:list,text:(main?main.innerText:'').replace(/\\n\\s*\\n+/g,'\\n').slice(0,4500),captcha:!!document.querySelector('iframe[src*="recaptcha/api2/bframe"],iframe[src*="hcaptcha.com"],iframe[src*="challenges.cloudflare.com"],#challenge-form')}}`;
 const LOCATE = `function(i){const e=(globalThis.__els||[])[i];if(!e||!e.isConnected)return null;e.scrollIntoView({block:'center',behavior:'instant'});const r=e.getBoundingClientRect();
   const f=e.form||e.closest('form');const s=(e.name+' '+e.id+' '+(e.getAttribute('autocomplete')||'')+' '+(e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')).toLowerCase();
-  return {x:r.x+r.width/2,y:r.y+r.height/2,label:(e.getAttribute('aria-label')||e.innerText||e.value||e.title||'').replace(/\\s+/g,' ').trim().slice(0,90),tag:e.tagName,type:e.type||'',
+  const clean=t=>String(t||'').replace(/\\s+/g,' ').trim();const role=e.getAttribute('role')||'';const tag=e.tagName;const typ=(e.type||'').toLowerCase();
+  const byIds=(e.getAttribute('aria-labelledby')||'').split(/\\s+/).filter(Boolean).map(id=>{const n=document.getElementById(id);return n?n.textContent:''}).join(' ');
+  const media=[...(e.querySelectorAll?e.querySelectorAll('img,svg'):[])].flatMap(n=>[n.getAttribute('alt'),n.getAttribute('title'),n.getAttribute('aria-label'),n.querySelector&&n.querySelector('title')?n.querySelector('title').textContent:'']);
+  const label=[e.getAttribute('aria-label'),byIds,e.innerText,typ!=='password'?e.value:'',e.title,e.getAttribute('alt'),...media].map(clean).find(Boolean)||'';
+  const href=e.getAttribute('href');let hp='';if(href){try{hp=new URL(href,location.href).pathname}catch(x){}}
+  const hint=[e.id,e.getAttribute('name'),e.getAttribute('class'),e.getAttribute('data-testid'),e.getAttribute('data-action'),hp,e.getAttribute('formaction')].filter(Boolean).join(' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[-_]+/g,' ').replace(/\\s+/g,' ').trim().toLowerCase().slice(0,200);
+  const editable=(tag==='INPUT'&&!/^(button|submit|reset|image|checkbox|radio|file|hidden|range|color)$/.test(typ))||tag==='TEXTAREA'||tag==='SELECT'||!!e.isContentEditable||/^(textbox|searchbox|combobox)$/.test(role);
+  const button=tag==='BUTTON'||(tag==='INPUT'&&/^(submit|button|image|reset)$/.test(typ))||tag==='SUMMARY'||tag==='A'||/^(button|menuitem|option|tab|link)$/.test(role);
+  return {x:r.x+r.width/2,y:r.y+r.height/2,label:label.slice(0,90),hint,editable,button,tag,type:e.type||'',
   submit:!!f&&(f.method||'get').toLowerCase()==='post'&&(e.type==='submit'||e.type==='image'),
   secret:e.type==='password'||/card.?(num|no)|cc-|cvv|cvc|one-time-code|\\botp\\b|\\bpin\\b|aadhaar|passport|ssn|iban|account.?num/.test(s),
   search:e.type==='search'||/\\b(q|query|search)\\b/.test(s)||(e.getAttribute('role')||'')==='searchbox'||(!!f&&((f.method||'get').toLowerCase()==='get'&&!!f.getAttribute('action')||f.getAttribute('role')==='search'))}}`;
 // Anything that buys, sends, posts, deletes or signs up needs the owner's yes when the assistant does it.
 const RISKY = /\b(buy|purchase|pay|order|checkout|check out|place|book|reserve|donate|subscribe|unsubscribe|send|post|publish|tweet|reply|comment|share|submit|delete|remove|discard|transfer|withdraw|sign ?up|register|create account|agree|accept|allow|authori[sz]e|confirm|apply|save changes|cancel (order|subscription|plan)|log ?out|sign ?out|follow|invite|deactivate)\b/i;
+// The approval text for a click; the owner's yes is tied to exactly this text.
+const what = e => !/[\p{L}\p{N}]/u.test(e.label || '') ? (e.hint ? `click a button with no name (${e.hint.slice(0, 60)})` : 'click a button with no name') : `click "${e.label}"`;
 const KEYS = { Enter: [13, '\r'], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], ArrowUp: [38], ArrowDown: [40], ArrowLeft: [37], ArrowRight: [39], PageUp: [33], PageDown: [34], Home: [36], End: [35] };
 async function key(k) {
   const d = KEYS[k]; if (!d) throw new Error('that key is not supported');
@@ -156,8 +166,10 @@ async function act(a) {
     case 'click': {
       if (user) { await click(a.x, a.y); return { ok: true }; }
       const e = await inPage(LOCATE, Number(a.ref)); if (!e) return { ok: false, error: 'that element is gone, look again' };
-      if (!a.approved && (e.submit || RISKY.test(e.label))) return need(`click "${e.label || 'the form button'}"`);
-      if (a.approved && a.label !== undefined && `click "${e.label || 'the form button'}"` !== a.label) return { ok: false, error: 'the page changed since it was approved, look again' };
+      const unlabelled = !/[\p{L}\p{N}]/u.test(e.label || ''), box = /^(checkbox|radio)$/.test(e.type || '');
+      const unnamed = unlabelled && !e.editable && !(box && e.label), shortRisky = (e.label || '').length < 3 && RISKY.test(e.hint || '');
+      if (!a.approved && (e.submit || RISKY.test(e.label) || unnamed || shortRisky)) return need(what(e));
+      if (a.approved && a.label !== undefined && what(e) !== a.label) return { ok: false, error: 'the page changed since it was approved, look again' };
       await click(e.x, e.y); break;
     }
     case 'type': {

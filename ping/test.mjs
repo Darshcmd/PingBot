@@ -280,3 +280,42 @@ test('@mentioning the assistant in a group works like /darsh', () => {
   const quiet = decide({ text: 'hello all', mentionsBot: false, senderNumber: '919000000001', chatId: '1203@g.us' }, s);
   assert.ok(!quiet || quiet.kind === 'ignore', JSON.stringify(quiet));
 });
+
+import { nowLine, withZone, tzOffset, pickTools, trimHistory, createSlots, shorten, isFresh } from './sense.mjs';
+test('time is the owner\'s, not the server\'s', () => {
+  const t = Date.parse('2026-12-20T16:30:00Z');
+  assert.equal(tzOffset(t, 'Asia/Kolkata'), '+05:30');
+  assert.match(nowLine(t, 0, 'Asia/Kolkata'), /Sunday,? 20 December 2026, 10:00 pm \(night\)/);
+  assert.match(nowLine(t, t - 5 * 3_600_000, 'Asia/Kolkata'), /5 hours ago/);
+  assert.equal(withZone('2026-12-21T07:00', t, 'Asia/Kolkata'), '2026-12-21T01:30:00.000Z');
+  assert.equal(parseWhen('2026-12-21T07:00', t), Date.parse('2026-12-21T07:00:00+05:30'));
+  assert.equal(parseWhen('2026-12-21T07:00:00+05:30', t), Date.parse('2026-12-21T01:30:00Z'));
+});
+test('only the tools a message needs are sent, the rest stay one step away', () => {
+  const all = [...TOOL_SPECS, ...OWNER_TOOL_SPECS], names = (q, r) => pickTools(all, q, r).map(x => x.function.name);
+  assert.ok(names('hey whats up').length < 11 && names('hey whats up').includes('more_tools'));
+  for (const [q, n] of [['make a pdf of this', 'create_pdf'], ['delete my chat with Rahul', 'delete_whatsapp_chat'], ['change your code so you say meow', 'edit_own_code'], ['remind me at 7', 'schedule_reminder'], ['show me the logs', 'check_yourself'], ['who can use you', 'manage_access']]) assert.ok(names(q).includes(n), `${q} -> ${n}`);
+  assert.ok(names('yes do it', 'want the pdf?').includes('create_pdf'));
+});
+test('long chats are trimmed from the old end', () => {
+  const h = Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${i} ` + 'x'.repeat(2000), at: 1 })), t = trimHistory(h);
+  assert.ok(t.length >= 4 && t.reduce((n, m) => n + m.content.length, 0) <= 6000);
+  assert.equal(t[0].role, 'user'); assert.match(t.at(-1).content, /^19 /); assert.ok(!('at' in t[0]));
+});
+test('over the reply limit a chat waits, it is not dropped', () => {
+  const s = createSlots({ perChat: 2, total: 5, win: 1000 });
+  s.take('a', 0); assert.equal(s.wait('a', 10), 0); s.take('a', 100);
+  assert.equal(s.wait('a', 200), 800); assert.equal(s.wait('b', 200), 0); assert.equal(s.wait('a', 1001), 0);
+});
+test('missed messages are answered when recent; long replies end on a sentence', () => {
+  const now = 1_800_000_000_000;
+  assert.ok(isFresh('append', now / 1000 - 60, now)); assert.ok(!isFresh('append', now / 1000 - 7200, now)); assert.ok(isFresh('notify', 0, now));
+  assert.equal(shorten('One two three. Four five six seven eight', 30), 'One two three.');
+});
+test('self-edit places small edits and refuses unclear ones', () => {
+  const dir = path.dirname(new URL(import.meta.url).pathname);
+  const ok = parseDevReply(JSON.stringify({ summary: 'x', edits: [{ path: 'sense.mjs', old: "process.env.PING_TZ || 'Asia/Kolkata'", new: "'UTC'" }] }), dir);
+  assert.ok(ok.files[0].content.includes("export const TZ = 'UTC';"));
+  assert.throws(() => parseDevReply(JSON.stringify({ edits: [{ path: 'sense.mjs', old: 'const', new: 'let' }] }), dir), /place/);
+  assert.throws(() => parseDevReply(JSON.stringify({ edits: [{ path: 'guard.mjs', old: 'a', new: 'b' }] }), dir), /refused/);
+});

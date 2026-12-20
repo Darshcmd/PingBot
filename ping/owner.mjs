@@ -2,9 +2,10 @@
 // ping.mjs wires them to WhatsApp. Nothing here is ever offered to non-owners.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { newId, markDeleted } from './sync-state.mjs';
 import { digits } from './rules.mjs';
+import { TZ, withZone } from './sense.mjs';
+import { EDITABLE } from './selfedit.mjs';
 
 export const OWNER_TOOL_SPECS = [
   { type: 'function', function: {
@@ -13,12 +14,12 @@ export const OWNER_TOOL_SPECS = [
   { type: 'function', function: {
       name: 'schedule_reminder', description: "Remind the owner later by WhatsApp message in their own chat.",
       parameters: { type: 'object', properties: {
-        when: { type: 'string', description: 'Exact local date-time, ISO 8601 with offset, e.g. 2026-12-02T07:00:00+05:30' },
+        when: { type: 'string', description: 'Exact local date-time, e.g. 2026-12-02T07:00 (the owner\'s own time zone)' },
         text: { type: 'string', description: 'What to remind them about' } }, required: ['when', 'text'] } } },
   { type: 'function', function: {
       name: 'schedule_message', description: 'Send a WhatsApp message from the owner at a later time. The owner must confirm it first.',
       parameters: { type: 'object', properties: {
-        when: { type: 'string', description: 'Exact local date-time, ISO 8601 with offset' },
+        when: { type: 'string', description: 'Exact local date-time, e.g. 2026-12-02T07:00' },
         to: { type: 'string', description: '"#me" for the owner\'s own chat, "this_chat" for the chat the owner is typing in, a saved contact name, or a phone number with country code. Logs, reports, and assistant activity info can only go to #me.' },
         text: { type: 'string', description: 'The exact message to send' } }, required: ['when', 'to', 'text'] } } },
   { type: 'function', function: {
@@ -41,6 +42,13 @@ export const OWNER_TOOL_SPECS = [
       name: 'list_waiting', description: 'List items waiting for the owner to approve.', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: {
       name: 'list_scheduled', description: 'List upcoming reminders and scheduled messages.', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: {
+      name: 'change_scheduled', description: 'Move or reword an existing reminder.',
+      parameters: { type: 'object', properties: { id: { type: 'number' }, when: { type: 'string', description: 'New exact local date-time' }, text: { type: 'string' } }, required: ['id'] } } },
+  { type: 'function', function: { name: 'check_yourself', description: 'Your own live status: WhatsApp connection, recent events and errors, usage today, your code changes.', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: {
+      name: 'read_own_code', description: 'Read your own source code. No file: lists the files. With search: the matching lines.',
+      parameters: { type: 'object', properties: { file: { type: 'string' }, search: { type: 'string' }, from: { type: 'number', description: 'First line to show' } } } } },
   { type: 'function', function: {
       name: 'cancel_scheduled', description: 'Cancel a reminder or scheduled message by its number.',
       parameters: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] } } },
@@ -68,17 +76,14 @@ export const OWNER_TOOL_SPECS = [
         target: { type: 'string', description: 'Which message: "quoted" (if owner replied to a message), "current" (this /darsh message), "last" (most recent message), "me" (owner\'s last message), "assistant" (your last message), or sender name/number' } }, required: ['emoji'] } } },
 ];
 
-export const OWNER_NOTE = () => `\n\nOwner mode. Current local time: ${new Date().toString()}. ` +
-  `For reminders, alarms or "message X at <time>", call schedule_reminder or schedule_message with an exact ISO time. ` +
-  `You cannot ring the phone or make calls; a reminder message is the alarm. ` +
-  `To message someone by name they must be saved (save_contact); if the name is unknown, ask for their number. ` +
-  `Never send or schedule logs, reports, or assistant activity info to any number or chat other than #me (the owner's own chat). ` +
-  `Use react_message when the owner asks to react to a specific or earlier message (or to remove a reaction). After using react_message, reply with nothing or a one-line confirmation. ` +
-  `You CAN change your own code and behaviour: when the owner asks for that, call edit_own_code. ` +
-  `The owner only knows the /darsh trigger: understand plain requests like "approve 12", "who can use you", "pause", "add Rahul". ` +
-  `If they just say /darsh or ask what you can do, list your abilities in a few short lines. Keep confirmations to one line.`;
+export const OWNER_NOTE = () => `\n\nOwner mode: you are talking to Darsh. ` +
+  `Reminders and "message X at <time>": schedule_reminder or schedule_message with the owner's local time. You can't ring the phone; a reminder message is the alarm. Anything already scheduled is listed at the top of their message: to move or reword one use change_scheduled once, don't cancel and recreate. ` +
+  `To message someone by name they must be saved; if unknown, ask for the number. Logs and activity only ever go to Darsh. ` +
+  `Asked for logs, status, usage, errors or why something went wrong: call check_yourself and explain it in plain words. ` +
+  `You can read your own code (read_own_code) and change it (edit_own_code) when Darsh asks. ` +
+  `Understand plain requests like "approve 12", "who can use you", "pause", "add Rahul". Just /darsh or "what can you do": a few short lines.`;
 
-const fmt = (ms) => new Date(ms).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const fmt = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 const LOG_HEADER_RE = /^\s*(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+\S+|\[(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|LOG|AUDIT)\]|at\s+\S+\s+\((?:file:\/\/|\/|[^)]+\.m?js:\d+)|\*?(?:log|logs|report|reports|activity|audit)\*?\s*:|\*(?:Scheduled message|Request)\s+#\d+\*|Skipped scheduled message #\d+|Allowed:|Can use the assistant:|Changed:|Change #\d+ (?:applied|failed)|Change not applied|Making queued change #\d+)/im;
 const LOG_PHRASE_RE = /\b(?:(?:activity|assistant|bot|system|server|app|application|error|debug|audit|access|chat|message|session|sync|gateway|console|process|runtime)\s+(?:logs?|reports?|activity|summary|summaries|history|metrics|stats|status|trace|dump)|(?:daily|weekly|hourly|status|usage|diagnostic|health|incident|security|delivery)\s+reports?|log\s+file|logfile|log\s+output|log\s+entries?|recent\s+logs?|error\s+logs?|assistant(?:'s)?\s+(?:activity|activities|logs?|reports?|status|usage|stats|metrics|history|errors?|queue|jobs?|state)|pending\s+requests?|waiting\s+for\s+approval|allowed\s+users?|can\s+use\s+the\s+assistant|scheduled\s+(?:jobs?|messages?|reminders?)\s+list|dev\s+queue|queued\s+change|self[- ]?edit)\b/i;
@@ -167,7 +172,7 @@ export function findReactionTarget(recent = [], { target, currentMsgId, currentK
 
 /** Validate a time string; returns ms or throws a short reason. */
 export function parseWhen(when, now = Date.now()) {
-  const t = Date.parse(when);
+  const t = Date.parse(withZone(when, now));
   if (Number.isNaN(t)) throw new Error('could not read that time');
   if (t < now - 60_000) throw new Error('that time is in the past');
   if (t > now + 366 * 86_400_000) throw new Error('that is more than a year away');
@@ -212,10 +217,22 @@ export function takeDue(state, now = Date.now(), isMine = () => true, wasSent = 
   return { fire, skipped, blocked };
 }
 
-export { fmt };
+export { fmt, EDITABLE };
 
 // ---------------- self-editing ----------------
-export const EDITABLE = ['ping.mjs', 'rules.mjs', 'tools.mjs', 'owner.mjs', 'web.mjs', 'personality.md', 'test.mjs'];
+/** Ping's own source, for the owner only. Keys and state live in other files that are never listed here. */
+export function readOwnCode(dir, { file, search, from } = {}) {
+  const names = [...EDITABLE, 'guard.mjs', 'selfedit.mjs'].filter(f => fs.existsSync(path.join(dir, f)));
+  const lines = f => fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
+  if (file && !names.includes(file)) return `No such file. Files: ${names.join(', ')}`;
+  if (search) {
+    const q = String(search).toLowerCase(), hits = (file ? [file] : names).flatMap(f => lines(f).map((l, i) => [f, i + 1, l]).filter(([, , l]) => l.toLowerCase().includes(q)));
+    return hits.slice(0, 30).map(([f, n, l]) => `${f}:${n} ${l.trim().slice(0, 200)}`).join('\n') || 'No matching lines.';
+  }
+  if (!file) return names.map(f => `${f} (${lines(f).length} lines)`).join('\n');
+  const all = lines(file), a = Math.max(1, Number(from) || 1);
+  return `${file}, lines ${a} to ${Math.min(all.length, a + 119)} of ${all.length}:\n` + all.slice(a - 1, a + 119).map(l => l.slice(0, 300)).join('\n').slice(0, 8000);
+}
 
 export function devMessages(dir, instruction) {
   const files = EDITABLE.map(f => `=== FILE: ${f} ===\n${fs.readFileSync(path.join(dir, f), 'utf8')}`).join('\n\n');
@@ -224,46 +241,26 @@ export function devMessages(dir, instruction) {
       'You edit the source of a WhatsApp assistant (Node.js ESM, Baileys). Make the smallest change that does what the owner asks. ' +
       'Never weaken the privacy rule (only messages starting with /darsh are read), the owner-only checks, or the approval flow. ' +
       'Never add code that sends data to new hosts. Keep tests passing; add a test if it fits. Never use the em dash character. ' +
-      'Reply with ONLY a JSON object: {"summary": "one or two plain sentences", "files": [{"path": "<one of the given files>", "content": "<full new file content>"}]}. ' +
-      'Include only files you changed.' },
+      'Never touch how keys are hidden or how changes are tested. ' +
+      'Reply with ONLY a JSON object: {"summary": "one or two plain sentences", "edits": [{"path": "<one of the given files>", "old": "<exact text that occurs once in that file>", "new": "<replacement>"}]}. ' +
+      'Keep each "old" short but unique, copied exactly. To add a new test, replace the last test with itself plus the new one.' },
     { role: 'user', content: `Change requested: ${instruction}\n\nCurrent files:\n\n${files}` },
   ];
 }
 
-export function parseDevReply(text) {
-  const m = String(text).match(/\{[\s\S]*\}$/m) || String(text).match(/\{[\s\S]*\}/);
+export function parseDevReply(text, dir) {
+  const m = String(text).match(/\{[\s\S]*\}/);
   if (!m) throw new Error('the model did not return a change');
-  const j = JSON.parse(m[0]);
-  if (!Array.isArray(j.files) || !j.files.length) throw new Error('no files changed');
-  for (const f of j.files) if (!EDITABLE.includes(f.path) || typeof f.content !== 'string') throw new Error(`refused to edit ${f.path}`);
-  return { summary: String(j.summary || 'Code change'), files: j.files };
-}
-
-const git = (dir, ...a) => execFileSync('git', ['-c', 'user.name=Ping', '-c', 'user.email=ping@localhost', ...a], { cwd: dir, encoding: 'utf8' });
-
-/** Write files, run checks + tests. On failure restore everything. Returns { ok, detail }. */
-export function applyDev(dir, change, node = process.execPath) {
-  for (const f of change.files) fs.writeFileSync(path.join(dir, f.path), f.content);
-  try {
-    for (const f of EDITABLE.filter(f => f.endsWith('.mjs'))) execFileSync(node, ['--check', f], { cwd: dir, stdio: 'pipe' });
-    execFileSync(node, ['--test', 'test.mjs'], { cwd: dir, stdio: 'pipe', timeout: 120_000 });
-  } catch (e) {
-    git(dir, 'checkout', '--', '.');
-    const out = String(e.stdout || e.stderr || e.message).split('\n').filter(l => /fail|Error|error/.test(l)).slice(0, 3).join(' | ');
-    return { ok: false, detail: out || 'checks failed' };
+  const j = JSON.parse(m[0]), now = new Map();
+  for (const f of j.files || []) { if (typeof f.content !== 'string') throw new Error('a file had no content'); now.set(f.path, f.content); }
+  for (const p of [...now.keys(), ...(j.edits || []).map(e => e.path)]) if (!EDITABLE.includes(p)) throw new Error(`refused to edit ${p}`);
+  for (const e of j.edits || []) {
+    const cur = now.get(e.path) ?? fs.readFileSync(path.join(dir, e.path), 'utf8');
+    if (!e.old || cur.split(e.old).length !== 2) throw new Error(`could not place an edit in ${e.path}, try wording the change differently`);
+    now.set(e.path, cur.split(e.old).join(String(e.new ?? '')));
   }
-  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', `dev: ${change.summary}`.slice(0, 120));
-  return { ok: true, detail: git(dir, 'log', '--oneline', '-1').trim() };
-}
-
-/** Revert the latest self-edit (only commits made by self-editing). */
-export function undoLastDev(dir, node = process.execPath) {
-  const last = git(dir, 'log', '-1', '--format=%s').trim();
-  if (!last.startsWith('dev:')) return { ok: false, detail: 'the last change was not one I made' };
-  git(dir, 'revert', '--no-edit', 'HEAD');
-  try { execFileSync(node, ['--test', 'test.mjs'], { cwd: dir, stdio: 'pipe', timeout: 120_000 }); }
-  catch { git(dir, 'reset', '--hard', 'HEAD~1'); return { ok: false, detail: 'tests failed after undo, kept the change' }; }
-  return { ok: true, detail: `undid "${last.slice(5, 80)}"` };
+  if (!now.size) throw new Error('no files changed');
+  return { summary: String(j.summary || 'Code change'), files: [...now].map(([p, content]) => ({ path: p, content })) };
 }
 
 export function diffStat(dir, change) {

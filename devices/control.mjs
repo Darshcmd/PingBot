@@ -41,7 +41,7 @@ export function createControl({ complete, dir, model = 'group/chat' }) {
   const save = () => fs.writeFileSync(FILE, JSON.stringify(saved.map(({ id, name, os, hash, added }) => ({ id, name, os, hash, added }))), { mode: 0o600 });
   const live = new Map();      // device id -> { lastSeen, queue, wait, full, gui }
   const results = new Map();
-  const L = id => { if (!live.has(id)) live.set(id, { lastSeen: 0, queue: [], wait: null, full: false, gui: false }); return live.get(id); };
+  const L = id => { if (!live.has(id)) live.set(id, { lastSeen: 0, queue: [], wait: null, full: false, gui: false, gate: false }); return live.get(id); };
   const online = id => Date.now() - L(id).lastSeen < 45000;
   const listeners = new Set();
   const tell = ev => { for (const f of listeners) f(ev); };
@@ -79,6 +79,7 @@ export function createControl({ complete, dir, model = 'group/chat' }) {
     if (!dev) { res.writeHead(401); return res.end(); }
     const d = L(dev.id), was = online(dev.id); d.lastSeen = Date.now();
     const full = req.headers['x-device-full'] === '1', gui = req.headers['x-device-gui'] === '1';
+    d.gate = req.headers['x-device-gate'] === '1';
     if (!was || full !== d.full || gui !== d.gui) { d.full = full; d.gui = gui; tell({ type: 'devices', devices: devices() }); }
     if (req.method === 'GET' && url.pathname === '/agent/next') {
       const give = () => { d.lastSeen = Date.now(); const j = d.queue.shift(); if (j) json(res, 200, j); else { res.writeHead(204); res.end(); } };
@@ -88,7 +89,7 @@ export function createControl({ complete, dir, model = 'group/chat' }) {
     }
     if (req.method === 'POST' && url.pathname === '/agent/result') {
       const b = await readBody(req), r = results.get(String(b.id));
-      if (r && r.dev === dev.id) { results.delete(String(b.id)); r.f({ code: Number(b.code), output: scrub(String(b.output || '').slice(0, 20000)), image: /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(b.image || '') ? b.image : undefined }); }
+      if (r && r.dev === dev.id) { results.delete(String(b.id)); r.f({ code: Number(b.code), output: scrub(String(b.output || '').slice(0, 20000)), image: /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(b.image || '') ? b.image : undefined, ask: /^[a-f0-9]{18}$/.test(b.ask || '') ? b.ask : undefined }); }
       return json(res, 200, { ok: true });
     }
     res.writeHead(404); res.end();
@@ -156,7 +157,15 @@ export function createControl({ complete, dir, model = 'group/chat' }) {
         if (x.page) r.page = x.page; else await look();
       } else {
         if (!['click', 'type', 'key', 'scroll', 'open', 'look'].includes(a.do)) x = { code: 1, output: 'unknown action' };
-        else x = a.do === 'look' ? { code: 0 } : await input(r.target, { type: a.do, x: a.x, y: a.y, button: a.button, double: !!a.double, text: a.text, key: a.key, mods: a.mods, dy: a.dy, target: a.target });
+        else if (a.do === 'look') x = { code: 0 };
+        else {
+          const step = { type: a.do, x: a.x, y: a.y, button: a.button, double: !!a.double, text: a.text, key: a.key, mods: a.mods, dy: a.dy, target: a.target };
+          x = await input(r.target, step);
+          if (x.code === 77 && x.ask) {      // the device itself wants the owner's yes
+            const ans = await pause(r, { confirm: `${x.output} on ${dev?.name || 'the device'}` }); if (r.stop) break;
+            x = ans.yes ? await input(r.target, { ...step, ok: x.ask }) : { code: 1, output: `the owner said no${ans.text ? ': ' + ans.text : ''}` };
+          }
+        }
         did.push(`${n + 1}. ${say} -> ${x.code === 0 ? 'ok' : 'failed: ' + String(x.output).slice(0, 160)}`);
         await new Promise(ok => setTimeout(ok, 900)); await look();
       }
@@ -165,7 +174,7 @@ export function createControl({ complete, dir, model = 'group/chat' }) {
   }
   function start(target, goal, via) {
     if (run && !['done', 'stopped', 'error'].includes(run.status)) throw new Error(`already busy with: ${run.goal.slice(0, 80)}. Stop that first`);
-    if (target !== 'browser') { const d = devices().find(x => x.id === target); if (!d?.online) throw new Error('that device is not connected'); if (!d.full || !d.gui) throw new Error('screen control is not switched on for that device'); }
+    if (target !== 'browser') { const d = devices().find(x => x.id === target); if (!d?.online) throw new Error('that device is not connected'); if (!d.full || !d.gui) throw new Error('screen control is not switched on for that device'); if (!L(target).gate) throw new Error('the helper on that device is too old to check risky steps. Download it again from Add a device'); }
     const r = run = { id: crypto.randomBytes(5).toString('hex'), target, goal: String(goal).slice(0, 3000), via, status: 'running', steps: [], question: '', confirm: '', answer: '', stop: false, waiters: [], ac: new AbortController(),
       wake() { this.waiters.splice(0).forEach(f => f()); } };
     loop(r).then(() => { r.status = r.stop ? 'stopped' : 'done'; }, e => { r.status = r.stop ? 'stopped' : 'error'; r.answer = r.stop ? '' : `It stopped: ${e.message}`; }).finally(() => { r.question = r.confirm = ''; paint(); r.wake(); });
