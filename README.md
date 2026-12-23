@@ -509,6 +509,6 @@ scripts/   aigw, provider ordering, free-pool cleanup, start scripts, the cat dr
   <img src="assets/cat-bye.png" alt="Three cats wave goodbye: bread, ping and management" width="80%">
 </p>
 
-<p align="center"><sub>Cats drawn in code by <a href="scripts/draw-cats.py">scripts/draw-cats.py</a>, in a style inspired by <a href="https://github.com/helloianneo/ian-xiaohei-illustrations">Ian Xiaohei Illustrations</a> (MIT)</sub></p>
+<p align="center"><sub>Cats drawn in code by <a href="scripts/draw-cats.py">scripts/draw-cats.py</a></sub></p>
 
 <p align="center"><sub>MIT licensed · built for one person, shared for anyone</sub></p>

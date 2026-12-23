@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Draws the README cats: Ping Bot's own cat, in white-page hand-drawn scenes inspired by Ian Xiaohei Illustrations (MIT).
+# Draws the README cats: Ping Bot's own cat, in white-page hand-drawn scenes.
 import os,subprocess,sys,shutil,tempfile
 from concurrent.futures import ThreadPoolExecutor
 K,R,O,B,G,P='#111','#d42a2a','#f08a1c','#2f66c9','#cfcfcf','#ffb9c8'
