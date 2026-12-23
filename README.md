@@ -221,12 +221,6 @@ for ten minutes. After that, Ping can work on that device when you ask.
   screen), it asks before clicking and typing freely for ten minutes. During those ten minutes
   Enter, shortcuts and terminals still ask, but a plain click there isn't checked.
 
-<p align="center">
-  <img src="assets/fig-screen-gate.png" alt="Table of screen actions behind a full control switch. Scrolling, listed apps, plainly named buttons, normal typing and navigation keys go through. Unlisted apps, Buy, Send and Delete buttons, terminals, Enter and most shortcuts wait for a yes. File paths, password fields and commands that wipe data never run." width="100%">
-</p>
-
-<p align="center"><sub>The gate on a Mac, with examples of each ruling. Every example was checked against the gate function in <a href="devices/orchestra-device.mjs"><code>orchestra-device.mjs</code></a>.</sub></p>
-
 | Device | Tested so far |
 |---|---|
 | Mac | sandbox, full control, screenshots, clicks and typing |
@@ -256,12 +250,6 @@ Me (in my own chat):  Request #4 · Rahul wants to use the assistant. Reply y4 o
 Me:      y4
 Friend:  ← "Grounds & Co. Short, warm, easy to say."
 ```
-
-<p align="center">
-  <img src="assets/fig-message-routing.png" alt="Switchboard with message types on the left and destinations on the right. Your /ping goes to Orchestra. Your /darsh messages, replies and own chat are answered with owner tools. People on bypass and approved people get everyday tools, and only bypass people may skip /darsh, in private chats. Anyone else is held until you approve. Plain text from everyone else has no cord and is dropped." width="100%">
-</p>
-
-<p align="center"><sub>Where a message goes when Ping is not paused. An empty jack is dropped at the first check. Control words such as <code>/darsh pause</code> are left out, and a stranger can have one request waiting at a time.</sub></p>
 
 | Send | Ping does |
 |---|---|
@@ -340,12 +328,6 @@ switches to the free pool. If both still fail, it restarts the stuck programs it
 them to come back, and answers your message: a slower reply instead of an error. It repairs at
 most once every 10 minutes and never while paused. A watchdog also checks both programs every 30
 seconds.
-
-<p align="center">
-  <img src="assets/fig-recovery.png" alt="Timeline of one message when nothing answers. Five tries on the main gateway from 0 to 32 seconds, five on the backup until 64 seconds, then both programs are stopped and Ping waits 40 seconds. Five last tries on the backup run from 104 to 136 seconds before Ping gives up and says so." width="100%">
-</p>
-
-<p align="center"><sub>The worst case, drawn from the waits in <a href="ping/ping.mjs"><code>ping.mjs</code></a>. It assumes a backup is set up and every connection is refused at once; slow or failing replies take a different path.</sub></p>
 
 ### Pausing everything
 
