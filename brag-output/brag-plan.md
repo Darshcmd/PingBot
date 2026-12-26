@@ -1,6 +1,6 @@
 # PingBot launch video plan
 
-**Angle:** one student, every AI account they own, one door, zero rupees. Told by the README's own cats.
+**Angle:** one student, every AI account they own, one door, zero rupees. Told by the README's cats, now drawn and animated live (blinks, wagging tails, hops, a walk cycle, boiling hand-drawn lines). No still images. Source: scripts/brag-video.html.
 **Tone:** default, playful. White paper, hand lettering (Chalkboard SE), the README palette: ink #111, red #d42a2a, orange #f08a1c, blue #2f66c9.
 **Format:** 1920x1080, 30 fps, 20 s. Music 120 bpm (one beat = 0.5 s), every cut on a beat.
 **Privacy:** chat lines are placeholders ("call mom"); no numbers, hosts or keys.
