@@ -25,7 +25,7 @@ function cat(x,y,s,o={},tm=0){const bl=o.blink!==false&&((tm+ (o.ph||0))%2.6)<.1
   .replace('rotate(0)',`rotate(${tw} 62 160)`)+p('M-52 70 C-66 110 -66 150 -60 186 L-32 186 L-29 170 L29 170 L32 186 L60 186 C66 150 66 110 52 70 Z',0,'none','#fff')+p(legs,9)+head(e,o.m||'w',o.ear||0)+p(L,9)+`<g transform="rotate(${wv} 52 92)">${p(Rw,9)}</g>`+(o.wave?p('M118 30 Q134 16 126 -6 M134 44 Q160 22 148 -8',5,O,'none',`opacity="${.5+.5*Math.sin(tm*12)}"`):''),0,o.op??1)}
 function loaf(x,y,s,tm){const z=(tm*1.2)%1.5;return g(x,y,s,p('M-60 66 C-96 80 -104 128 -84 136 L150 136 C190 130 188 70 130 60 L60 60 Z',9,K,'#fff')+`<g transform="rotate(${Math.sin(tm*4)*8} 150 136)">${p('M150 136 C200 138 214 112 190 104',8)}</g>`+head('shut','w'))}
 const cap=(s,k,y=1000,c=R,z=72)=>t(960,y+(1-E(k))*30,s,c,z,cl(k*1.6));
-const sc=[[0,3],[3,6],[6,9.5],[9.5,13],[13,16],[16,17.5],[17.5,20]];
+const sc=[[0,4],[4,8],[8,12],[12,16.5],[16.5,21],[21,26],[26,31],[31,36],[36,40],[40,44.5],[44.5,49.5],[49.5,54],[54,60]];
 const logins=['ChatGPT','Copilot','Groq','Mistral','NVIDIA','OpenRouter','Gemini','Z.ai','SambaNova','Hugging Face'];
 function S1(u){let s='';logins.forEach((n,i)=>{const k=(u-.15*i)/.4,x=560+((i*337)%800),yE=650-Math.floor(i/2)*58-((i%2)*20),y=lerp(-120,yE,BK(k)),w=n.length*20+70;s+=g(x,y,1,box(-w/2,-30,w,60,n,30),(i%2?1:-1)*(4+i%5),cl(k*3))});
  const pile=cl((u-.3)/1.5);s=cat(960,560+pile*0,1.25,{e:u>.8?'wide':'dot',m:u>1.2?'o':'w',ear:u>.8?4:0},u)+s;return s+cap('too many AI logins.',(u-1.7)/.4,960,R,96)}
@@ -43,8 +43,8 @@ function S3(u){let s=t(960,120,'limit hit? hop.',R,64,cl(u/.3));const st=[[420,'
  if(u>1.25)s+=t(880,640-E((u-1.25)/.3)*40,'429',R,56,cl((u-1.25)*4));
  if(u>2.2)s+=t(1340,890,'✓ answered',T,48,cl((u-2.2)*4));return s+cap('runs dry? it quietly moves on.',(u-.3)/.4,1000,O)}
 function S4(u){let s=p('M1120 120 L1700 116 L1704 960 L1118 964 Z',8,K,'#efe7dc')+p('M1120 120 L1700 116 L1701 210 L1119 212 Z',0,'none',T)+t(1240,180,'Ping',`#fff`,40);
- const ms=[['lol ok',0,.1],['bro where r u',0,.5],['/darsh remind me at 7am to call mom',1,1.1],['done. 7:00 am tomorrow ⏰',2,1.9]];
- ms.forEach(([m,who,at],i)=>{const k=(u-at)/.3;if(k<0)return;const w=m.length*17+60,x=who==1?1680-w:1140,y=250+i*150;s+=g(0,(1-E(k))*30,1,box(x,y,w,80,m,30,who===0?'#999':K,who==1?'#d9fdd3':'#fff',who===0?5:6),0,cl(k*2))});
+ const ms=[['lol ok',0,.1],['bro where r u',0,.5],['/darsh remind me at 7am to call mom',1,1.1],['done. 7:00 am tomorrow ⏰',2,1.9],['/darsh make a poll: pizza or momos',1,2.8],['📊 poll sent',2,3.5]];
+ ms.forEach(([m,who,at],i)=>{const k=(u-at)/.3;if(k<0)return;const w=m.length*17+60,x=who==1?1680-w:1140,y=240+i*118;s+=g(0,(1-E(k))*30,1,box(x,y,w,80,m,30,who===0?'#999':K,who==1?'#d9fdd3':'#fff',who===0?5:6),0,cl(k*2))});
  const awake=u>1.15;s+=cat(620,470,1.3,{e:awake?'wide':'shut',m:awake?'o':'w',ear:awake?6:0,blink:false},u);
  if(!awake){const z=(u*1.5)%1;s+=t(790,330-z*60,'z',B,40,1-z)+t(830,300-z*60,'Z',B,56,1-z)}else s+=p('M760 300 L790 250 M800 320 L840 280',6,O)+t(420,300,'oh. that is me.',R,44,cl((u-1.2)*3));
  return s+t(400,860,'not my business',B,40,awake?0:1)+cap('lives in your WhatsApp. wakes up for /darsh.',(u-.4)/.4,1030,R,62)}
@@ -60,8 +60,34 @@ function S7(u){let s=p('M500 640 L1420 636',8);s+=loaf(620,500,1,u)+cat(960,440,
  s+=t(640,700,'bread',B,32)+t(960,700,'ping',B,32)+t(1290,700,'management',B,32)+t(960,150,'ok bye. /darsh if u need me',R,48,cl(u/.3));
  const k=cl((u-.5)/.25);s+=g(1620,330,2.2-1.2*E(k),p('M-190 -70 L190 -80 L196 70 L-186 78 Z',9,R)+t(0,30,'cost: ₹0',R,84),-8,k);
  return s+t(960,880,'pingbot.pages.dev',K,104,cl((u-.9)/.4))+t(960,980,'open source · runs on one tiny VM',B,48,cl((u-1.2)/.4))}
-const F=[S1,S2,S3,S4,S5,S6,S7];
-window.render=tm=>{let i=sc.findIndex(([a,b])=>tm>=a&&tm<b);if(i<0)i=6;const u=tm-sc[i][0],seed=Math.floor(tm*30/4)%7+1;
- document.getElementById('v').innerHTML=`<defs><filter id="w" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".018" numOctaves="2" seed="${seed}"/><feDisplacementMap in="SourceGraphic" scale="6"/></filter></defs><rect width="1920" height="1080" fill="#fff"/><g filter="url(#w)">${F[i](u)}</g>`};
+
+function STitle(u){let s='';const word='PingBot';for(let i=0;i<word.length;i++){const k=BK((u-.2-.12*i)/.35);s+=g(640+i*108,470,k,t(0,0,word[i],i<4?R:K,200),Math.sin(u*3+i)*3)}
+ const pk=E((u-1.2)/.5);s+=cat(1500,lerp(900,530,pk),.9,{e:'happy',wave:u>1.8,op:pk},u)+`<rect x=1280 y=762 width=460 height=300 fill=#fff />`+p('M1300 760 L1700 756',8);
+ return s+t(960,640,'all my AI accounts behind one door.',B,54,cl((u-1.5)/.4))+t(960,730,'always on. costs ₹0.',O,54,cl((u-2.2)/.4))}
+function SRoles(u){let s=t(960,120,'ask for a role, not a model.',R,64,cl(u/.3));const rl=[['group/coder',420,B],['group/chat',960,O],['group/planner',1500,T]];
+ rl.forEach(([n,x,c],i)=>{const k=BK((u-.3-.25*i)/.35);s+=g(x,560,k,cat(0,0,.8,{ph:i,e:i==2?'cool':'dot'},u)+box(-130,190,260,60,n,30,c))});
+ const sel=Math.floor(cl((u-1.4)/.8)*3)%3,ap=((u-1.4)%0.8)/0.8;if(u>1.4){const x=rl[sel][1];s+=box(860,250,200,64,'request',30)+p(`M960 314 Q${(960+x)/2} 360 ${x} ${430}`,6,O,'none',`pathLength="1" stroke-dasharray="1" stroke-dashoffset="${1-E(ap*1.5)}"`)}
+ return s+cap('it picks the strongest model, then falls back.',(u-.6)/.4,1000,B,58)}
+function SFactory(u){let s=t(960,110,'one big job. many small paws.',R,64,cl(u/.3))+p('M180 720 L1740 716',8);for(let i=0;i<14;i++)s+=`<circle cx="${200+i*110}" cy="740" r="14" fill="#fff" stroke="#111" stroke-width="6" transform="rotate(${u*200} ${200+i*110} 740)"/>`;
+ s+=cat(300,470,.8,{e:'dot'},u)+t(300,380,'planner',B,34);const big=u<1.2;if(big)s+=box(400,600,140,110,'goal',34,K,'#ffe9b8');
+ for(let i=0;i<3;i++){const k=E((u-1.2)/.5),bx=lerp(430,620+i*260,k)+(u>1.8?((u-1.8)*120)%260*0:0);if(!big)s+=box(bx,620,80,80,'',0,K,'#ffe9b8',5);s+=cat(660+i*260,470,.6,{ph:i,wave:u>1.8&&Math.floor(u*2+i)%2==0},u)}
+ s+=t(920,380,'workers',B,34)+cat(1560,470,.8,{e:u>3?'happy':'dot'},u)+t(1560,380,'reviewer',B,34);if(u>3)s+=g(1560,640,BK((u-3)/.3),box(-90,-40,180,80,'done ✓',34,T),-8);return s+cap('the factory splits it across models and checks the work.',(u-.5)/.4,1000,B,54)}
+function SHeal(u){let s=t(960,120,'falls over? gets back up.',R,64,cl(u/.3));const fall=u>.6&&u<2.2,ang=u<.6?0:u<1?E((u-.6)/.4)*80:u<2.2?80:80*(1-E((u-2.2)/.4));
+ s+=g(1100,700,1,box(-120,-260,240,260,'',0,K,'#fff')+t(0,-180,'aigw',K,40)+`<circle cx="-60" cy="-60" r="14" fill="${fall?R:T}"/><circle cx="0" cy="-60" r="14" fill="${fall?R:T}"/>`,ang);
+ const cx=u<1.3?500:lerp(500,840,E((u-1.3)/.6));s+=cat(cx,470,1,{walk:u>1.3&&u<1.9,e:fall?'wide':'happy',wave:u>2.2},u);
+ let pts='';for(let x=0;x<500;x+=10){const y=(fall?0:Math.sin((x+u*300)/20)*30*((Math.floor((x+u*300)/80))%2));pts+=`${1300+x},${880+y} `}s+=`<polyline points="${pts}" fill="none" stroke="${fall?R:T}" stroke-width="6"/>`;
+ return s+cap('a watchdog restarts anything that stops answering.',(u-.5)/.4,1000,B,56)}
+function SEdit(u){let s=t(960,120,'it edits its own code.',R,64,cl(u/.3))+box(900,220,820,560,'',0,K,'#fbfbf7');const L=['const TZ = \'UTC\';','reply(text);','if (busy) drop();'],F2=['const TZ = \'Asia/Kolkata\';','reply(text);','if (busy) wait();'];
+ L.forEach((l,i)=>{const k=cl((u-.8-.6*i)/.4);s+=`<text x="950" y="${320+i*110}" font-family="SF Mono, Menlo" font-size="38" fill="${k>.5&&L[i]!=F2[i]?T:'#333'}">${k>.5?F2[i]:l}</text>`;if(L[i]!=F2[i]&&k>0&&k<1)s+=p(`M945 ${310+i*110} L${945+600*k} ${310+i*110}`,6,R)});
+ s+=cat(560,470,1.05,{e:'side' in EYES?'dot':'dot'},u);const pn=E((u-.6)/.4),pi=Math.min(2,Math.floor((u-.8)/.6));s+=g(lerp(700,960+cl(((u-.8)%.6)/.4)*500,pn),300+pi*110,1,p('M-60 60 L90 -120 L124 -92 L-26 88 Z',8,K,'#ffd257')+p('M-60 60 L-74 104 L-26 88',8,K,'#fff'),0,pn);
+ if(u>2.7)s+=g(1310,700,BK((u-2.7)/.3),box(-170,-40,340,80,'tests ✓ 37/37',34,T));return s+cap('runs its tests, and undoes the change if anything breaks.',(u-.5)/.4,1000,B,54)}
+function SPause(u){const n=E((u-.3)/1),sky=`rgb(${255-n*215},${255-n*205},${255-n*165})`;let s=`<rect width=1920 height=1080 fill="${sky}"/>`;s+=`<circle cx="${1500}" cy="${lerp(600,220,n)}" r="70" fill="#ffe9b8" stroke="#111" stroke-width="7"/>`;
+ for(let i=0;i<14;i++){const x=(i*397)%1800+60,y=(i*211)%400+60;s+=t(x,y,'✦','#fff',30,n*(.5+.5*Math.sin(u*4+i)))}
+ s+=p('M400 760 L1520 756',8)+loaf(560,620,1,u)+cat(1000,560,1,{e:'shut',blink:false},u)+loaf(1260,620,.9,u);const z=(u*1.2)%1;s+=t(1080,420-z*80,'z',n>.5?'#fff':B,44,(1-z)*n)+t(1120,390-z*80,'Z',n>.5?'#fff':B,60,(1-z)*n);
+ s+=g(380,260,1,box(-110,-50,220,100,'',0,K)+`<circle cx="${lerp(-50,50,n)}" cy="0" r="34" fill="${n>.5?G:T}" stroke="#111" stroke-width="6"/>`)+t(380,360,n>.5?'paused':'on',n>.5?'#fff':K,40);
+ return s+cap('one command pauses everything. the website stays up.',(u-.8)/.4,1000,n>.5?'#fff':R,56)}
+const F=[S1,S2,STitle,S3,SRoles,S4,SFactory,S5,S6,SHeal,SEdit,SPause,S7];
+window.render=tm=>{let i=sc.findIndex(([a,b])=>tm>=a&&tm<b);if(i<0)i=12;const u=tm-sc[i][0],fo=Math.min(cl(u/.25),i==12?1:cl((sc[i][1]-tm)/.2)),seed=Math.floor(tm*30/4)%7+1;
+ document.getElementById('v').innerHTML=`<defs><filter id="w" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".018" numOctaves="2" seed="${seed}"/><feDisplacementMap in="SourceGraphic" scale="6"/></filter></defs><rect width="1920" height="1080" fill="#fff"/><g filter="url(#w)" opacity="${fo}">${F[i](u)}</g>`};
 window.ready=document.fonts.ready;
 </script>
