@@ -11,7 +11,7 @@ const other = (text, num = '919000000002') => ({ text, fromMe: false, inSelfChat
 const me = (text, self = false) => ({ text, fromMe: true, inSelfChat: self });
 
 test('privacy: messages without /darsh are ignored for everyone', () => {
-  for (const t of ['hi', 'what is /darsh', ' darsh hi', '/darshan hi', '', null, undefined]) {
+  for (const t of ['hi', 'what is /darsh', ' darsh hi', '/darshan hi', 'what is /ping', '/pingpong', ' ping hi', '', null, undefined]) {
     assert.equal(decide(other(t), st()).kind, 'ignore', String(t));
     assert.equal(decide(other(t, '919000000001'), st()).kind, 'ignore', 'allowed user ' + t);
     assert.equal(decide(me(t), st()).kind, 'ignore', 'owner ' + t);
@@ -53,6 +53,8 @@ test('owners: one /darsh, natural language, approvals from either owner number',
 });
 test('helpers', () => {
   assert.equal(stripTrigger('  /DARSH  hi '), 'hi');
+  assert.equal(stripTrigger('/PING  hi '), 'hi');
+  assert.equal(stripTrigger('/ping'), '');
   assert.equal(digits('919000000001@s.whatsapp.net'), '919000000001');
   assert.equal(digits('919000000001:12@s.whatsapp.net'), '919000000001');
 });
@@ -227,14 +229,15 @@ test('WhatsApp formatting and bursts', () => {
   assert.deepEqual(splitBursts('```\nx\n\ny\n```'), ['```\nx\n\ny\n```']);
 });
 
-// ---- /ping goes to Orchestra, owner only ----
-test('/ping routes to Orchestra for owners only', () => {
+// ---- /ping orch goes to Orchestra, owner only ----
+test('/ping orch routes to Orchestra for owners only', () => {
   const s = { allowed: { '919000000002': {} }, pending: {}, owners: [] };
-  assert.deepEqual(decide({ text: '/ping plan my week', fromMe: true, chatId: 'g@g.us' }, s), { kind: 'orchestra', text: 'plan my week' });
-  assert.deepEqual(decide({ text: '/darsh /ping plan my week', fromMe: true, chatId: 'g@g.us' }, s), { kind: 'orchestra', text: 'plan my week' });
+  assert.deepEqual(decide({ text: '/ping orch plan my week', fromMe: true, chatId: 'g@g.us' }, s), { kind: 'orchestra', text: 'plan my week' });
+  assert.deepEqual(decide({ text: '/darsh orch plan my week', fromMe: true, chatId: 'g@g.us' }, s), { kind: 'orchestra', text: 'plan my week' });
   assert.equal(decide({ text: 'plan my week', fromMe: true, inSelfChat: true, chatId: 'me@s.whatsapp.net' }, s).kind, 'answer');
-  assert.equal(decide({ text: '/ping plan my week', fromMe: false, senderNumber: '919000000002', chatId: 'x@s.whatsapp.net' }, s).kind, 'ignore');
-  assert.equal(decide({ text: '/darsh /ping hi', fromMe: false, senderNumber: '919000000002', chatId: 'x@s.whatsapp.net' }, s).kind, 'answer');
+  assert.equal(decide({ text: '/ping orch plan my week', fromMe: false, senderNumber: '919000000002', chatId: 'x@s.whatsapp.net' }, s).kind, 'answer');   // a normal reply, never Orchestra
+  assert.equal(decide({ text: '/ping hi', fromMe: true, chatId: 'g@g.us' }, s).kind, 'answer');
+  assert.equal(decide({ text: '/ping orchid facts', fromMe: true, chatId: 'g@g.us' }, s).kind, 'answer');
   assert.equal(decide({ text: '/pingpong', fromMe: true, chatId: 'g@g.us' }, s).kind, 'ignore');
 });
 

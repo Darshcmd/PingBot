@@ -15,7 +15,8 @@ export const OWNER_TOOL_SPECS = [
       name: 'schedule_reminder', description: "Remind the owner later by WhatsApp message in their own chat.",
       parameters: { type: 'object', properties: {
         when: { type: 'string', description: 'Exact local date-time, e.g. 2026-12-02T07:00 (the owner\'s own time zone)' },
-        text: { type: 'string', description: 'What to remind them about' } }, required: ['when', 'text'] } } },
+        text: { type: 'string', description: 'What to remind them about' },
+        every_minutes: { type: 'number', description: 'Only for a repeating reminder: repeat every this many minutes (15 to 10080, e.g. 1440 = daily). Leave out for one time.' } }, required: ['when', 'text'] } } },
   { type: 'function', function: {
       name: 'schedule_message', description: 'Send a WhatsApp message from the owner at a later time. The owner must confirm it first.',
       parameters: { type: 'object', properties: {
@@ -32,7 +33,7 @@ export const OWNER_TOOL_SPECS = [
       name: 'decide_request', description: 'Approve or decline a waiting item by its number (access request, scheduled message or code change).',
       parameters: { type: 'object', properties: { id: { type: 'number' }, approve: { type: 'boolean' } }, required: ['id', 'approve'] } } },
   { type: 'function', function: {
-      name: 'manage_access', description: 'Allow or remove a person, list who can use the assistant, or pause/resume it for others. bypass lets an approved person talk to the assistant in their own chat without /darsh (no owner powers). Prefer bypass over make_owner when the owner just wants someone to skip /darsh.',
+      name: 'manage_access', description: 'Allow or remove a person, list who can use the assistant, or pause/resume it for others. bypass lets an approved person talk to the assistant in their own chat without /ping (no owner powers). Prefer bypass over make_owner when the owner just wants someone to skip /ping.',
       parameters: { type: 'object', properties: {
         action: { type: 'string', enum: ['allow', 'remove', 'list', 'pause', 'resume', 'make_owner', 'bypass'] },
         who: { type: 'string', description: 'Phone number with country code or saved name (for allow/remove/make_owner)' } }, required: ['action'] } } },
@@ -73,7 +74,7 @@ export const OWNER_TOOL_SPECS = [
       name: 'react_message', description: 'Add an emoji reaction to a specific message in the current chat (or "" to remove). Use when the owner asks to react to a message.',
       parameters: { type: 'object', properties: {
         emoji: { type: 'string', description: 'Single emoji to react with, e.g. "👍", or "" to remove a reaction' },
-        target: { type: 'string', description: 'Which message: "quoted" (if owner replied to a message), "current" (this /darsh message), "last" (most recent message), "me" (owner\'s last message), "assistant" (your last message), or sender name/number' } }, required: ['emoji'] } } },
+        target: { type: 'string', description: 'Which message: "quoted" (if owner replied to a message), "current" (this /ping message), "last" (most recent message), "me" (owner\'s last message), "assistant" (your last message), or sender name/number' } }, required: ['emoji'] } } },
 ];
 
 export const OWNER_NOTE = () => `\n\nOwner mode: you are talking to Darsh. ` +
@@ -81,7 +82,7 @@ export const OWNER_NOTE = () => `\n\nOwner mode: you are talking to Darsh. ` +
   `To message someone by name they must be saved; if unknown, ask for the number. Logs and activity only ever go to Darsh. ` +
   `Asked for logs, status, usage, errors or why something went wrong: call check_yourself and explain it in plain words. ` +
   `You can read your own code (read_own_code) and change it (edit_own_code) when Darsh asks. ` +
-  `Understand plain requests like "approve 12", "who can use you", "pause", "add Rahul". Just /darsh or "what can you do": a few short lines.`;
+  `Understand plain requests like "approve 12", "who can use you", "pause", "add Rahul". Just /ping or "what can you do": a few short lines.`;
 
 const fmt = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
@@ -239,7 +240,7 @@ export function devMessages(dir, instruction) {
   return [
     { role: 'system', content:
       'You edit the source of a WhatsApp assistant (Node.js ESM, Baileys). Make the smallest change that does what the owner asks. ' +
-      'Never weaken the privacy rule (only messages starting with /darsh are read), the owner-only checks, or the approval flow. ' +
+      'Never weaken the privacy rule (only messages starting with /ping or /ping are read), the owner-only checks, or the approval flow. ' +
       'Never add code that sends data to new hosts. Keep tests passing; add a test if it fits. Never use the em dash character. ' +
       'Never touch how keys are hidden or how changes are tested. ' +
       'Reply with ONLY a JSON object: {"summary": "one or two plain sentences", "edits": [{"path": "<one of the given files>", "old": "<exact text that occurs once in that file>", "new": "<replacement>"}]}. ' +

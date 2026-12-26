@@ -61,7 +61,7 @@ It started on my laptop. Now it lives in the cloud and my laptop can stay shut.
   live map that shows every request as it moves.
 - **A shared browser** that Ping and I use together, live, from Orchestra.
 - **My devices**, paired one by one: Mac, Windows, Linux and Android.
-- **Ping**, an assistant inside my own WhatsApp that only reads messages starting with `/darsh`.
+- **Ping**, an assistant inside my own WhatsApp that only reads messages starting with `/ping`.
 - **pingbot.pages.dev**, a public landing page, with Orchestra behind a passcode at `/app`.
 
 Out of my pocket: nothing. It runs on a small VM size included with Azure for Students, any extras come out
@@ -100,7 +100,7 @@ flowchart TD
 
 ```
 pingbot.pages.dev ─(/app, passcode)─┐
-WhatsApp /darsh ────────────────────┼─► small VM (Jakarta, always on)
+WhatsApp /ping ────────────────────┼─► small VM (Jakarta, always on)
 agents, scripts ────────────────────┘     Orchestra, Ping ─► gateway ─► ChatGPT · Copilot · Gemini
                                                                     └─► free pool ─► ~20 providers
 VM state ◄─► private blob storage (every 2 min)
@@ -179,7 +179,7 @@ new version replaces that message and everything after it, and you get a fresh r
 **Commands.** A **Commands** button (or `/` in an empty message box) lists what Orchestra can do
 beyond chatting: run commands on your Mac (only after you approve with your code, valid for 12
 hours, in ask, safe or auto mode), look through your past chats, and delete chats after you
-confirm. The same works on WhatsApp through `/ping`.
+confirm. The same works on WhatsApp through `/ping orch`.
 
 Unless you switch on full control (see Devices below), Mac commands run inside a macOS sandbox that the system itself enforces: they can only write in
 `~/Orchestra-Workspace`, cannot read keys, sign-ins, browser data, Documents or Desktop, have no
@@ -243,14 +243,14 @@ answered. It only reads logs the gateway already writes, so watching it costs ze
 ## Ping on WhatsApp
 
 <p align="center">
-  <img src="assets/cat-ping.png" alt="A cat ignores ordinary messages and perks up at /darsh" width="80%">
+  <img src="assets/cat-ping.png" alt="A cat ignores ordinary messages and perks up at /ping" width="80%">
 </p>
 
-Ping is a linked device on my own WhatsApp. **It only reads messages that start with `/darsh`.**
+Ping is a linked device on my own WhatsApp. **It only reads messages that start with `/ping`.** (`/darsh` still works too.)
 Everything else, in every chat, is dropped before it's stored or sent anywhere.
 
 ```text
-Friend:  /darsh what's a good name for a coffee shop?
+Friend:  /ping what's a good name for a coffee shop?
 Me (in my own chat):  Request #4 · Rahul wants to use the assistant. Reply y4 or n4
 Me:      y4
 Friend:  ← "Grounds & Co. Short, warm, easy to say."
@@ -258,24 +258,24 @@ Friend:  ← "Grounds & Co. Short, warm, easy to say."
 
 | Send | Ping does |
 |---|---|
-| `/darsh <question>` | answers in one to three short texts |
-| `/darsh make a pdf with ...` | sends a PDF |
-| `/darsh make an image of ...` | sends an image |
-| a PDF or photo with `/darsh summarise this` | reads it and answers |
-| `/darsh remind me at 7am to call mom` | messages me at 7 |
-| `/darsh send "happy birthday" to ... at 12am` | drafts it, waits for my yes, sends on time |
-| a voice note starting with `/darsh` | transcribes and answers |
-| `/darsh make a poll: pizza, biryani or momos` | sends a poll |
-| `/darsh upi request 250 for tickets` | sends a pay link and QR (it never pays) |
-| `/darsh change your code so ...` | reads and edits its own code, runs its tests, undoes the change if anything breaks |
-| `/darsh use the browser to ...` | does it in the shared browser (owner only) |
-| `/darsh why didn't you reply?` | checks its own logs and today's usage (owner only) |
-| `/darsh stop` | drops the answer it was writing |
+| `/ping <question>` | answers in one to three short texts |
+| `/ping make a pdf with ...` | sends a PDF |
+| `/ping make an image of ...` | sends an image |
+| a PDF or photo with `/ping summarise this` | reads it and answers |
+| `/ping remind me at 7am to call mom` | messages me at 7 |
+| `/ping send "happy birthday" to ... at 12am` | drafts it, waits for my yes, sends on time |
+| a voice note starting with `/ping` | transcribes and answers |
+| `/ping make a poll: pizza, biryani or momos` | sends a poll |
+| `/ping upi request 250 for tickets` | sends a pay link and QR (it never pays) |
+| `/ping change your code so ...` | reads and edits its own code, runs its tests, undoes the change if anything breaks |
+| `/ping use the browser to ...` | does it in the shared browser (owner only) |
+| `/ping why didn't you reply?` | checks its own logs and today's usage (owner only) |
+| `/ping stop` | drops the answer it was writing |
 
 <details>
 <summary><b>Access and safety</b></summary>
 
-- Someone's first `/darsh` sends me a request. I approve it with `y<id>`. Approved people never get owner powers.
+- Someone's first `/ping` sends me a request. I approve it with `y<id>`. Approved people never get owner powers.
 - Reminders, scheduled messages, access changes and code changes are owner only.
 - Every outgoing text and file passes a guard that strips API keys, tokens and passwords.
 - In groups, Ping only uses what was said in that group.
@@ -307,17 +307,17 @@ Ping runs from a data centre now, which looks more bot-like to WhatsApp, so it b
 
 ### Groups
 
-In groups Ping stays quiet unless someone starts with `/darsh`, replies to one of Ping's messages, or
+In groups Ping stays quiet unless someone starts with `/ping`, replies to one of Ping's messages, or
 @mentions Ping. Bypass only covers private chats, to keep the account safe from bans and to keep
 other group members' messages away from the AI.
 
 ### Reading and deleting WhatsApp chats
 
-Ping keeps no message history. When you ask (`/darsh read my chat with Rahul`), it asks WhatsApp
+Ping keeps no message history. When you ask (`/ping read my chat with Rahul`), it asks WhatsApp
 for that chat's recent messages right then (40 by default, up to 100), answers you, and files them
 into one Orchestra chat per person ("WhatsApp: Rahul"), refreshed each time instead of piling up
-new chats. `/darsh delete my chat with Rahul` deletes that chat in WhatsApp only, after you confirm;
-Orchestra is never touched. Single messages work too: reply with `/darsh delete this` (or "delete my
+new chats. `/ping delete my chat with Rahul` deletes that chat in WhatsApp only, after you confirm;
+Orchestra is never touched. Single messages work too: reply with `/ping delete this` (or "delete my
 last message"). Your own messages go for everyone; other people's can only be removed for you, as
 WhatsApp allows. To stay safe: owner only, at most 4 reads and 3 deletes (chats or messages) an hour, 20
 seconds apart, and only chats with a message since Ping last restarted.
@@ -340,9 +340,9 @@ seconds.
   <img src="assets/cat-pause.png" alt="A cat asleep in a loaf: AI off, site on, zero tokens" width="80%">
 </p>
 
-`/darsh pause` on WhatsApp switches the AI off completely: the gateway and the free pool shut
+`/ping pause` on WhatsApp switches the AI off completely: the gateway and the free pool shut
 down, so no tokens are used and the server drops to almost no CPU. The website, Orchestra and
-Ping itself stay on, so you can send `/darsh pause` again to bring everything back.
+Ping itself stay on, so you can send `/ping pause` again to bring everything back.
 
 ---
 

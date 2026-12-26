@@ -4,12 +4,14 @@
 // Anything else returns { kind: 'ignore' } before the text is stored, logged or sent anywhere.
 
 export const PAUSED_TEXT = 'Bot has been paused by darsh';
-export const TRIGGER = '/darsh';
-/** Owner-only: "/ping <text>" (or "/darsh /ping <text>") goes straight to an Orchestra chat. */
-export const ORCHESTRA_TRIGGER = '/ping';
+export const TRIGGER = '/ping';
+/** Both wake the assistant: /ping is the one shown everywhere, /darsh still works. */
+export const TRIGGERS = ['/ping', '/darsh'];
+/** Owner-only: "/ping orch <text>" goes straight to an Orchestra chat. */
+export const ORCHESTRA_TRIGGER = '/ping orch';
 export function stripOrchestra(text) {
   if (typeof text !== 'string') return null;
-  const m = text.trimStart().match(/^\/ping(?:\s+([\s\S]*))?$/i);   // "/pingpong" is not the trigger
+  const m = text.trimStart().match(/^orch(?:\s+([\s\S]*))?$/i);   // runs on the text after the trigger; "orchid" is not it
   return m ? (m[1] || '').trim() : null;
 }
 /** Invisible mark at the end of every assistant message, so neither machine answers the other's replies. */
@@ -19,10 +21,13 @@ export const BOT_MARK = '⁣';
 export function stripTrigger(text) {
   if (typeof text !== 'string') return null;
   const t = text.trimStart();
-  if (t.slice(0, TRIGGER.length).toLowerCase() !== TRIGGER) return null;
-  const rest = t.slice(TRIGGER.length);
-  if (rest !== '' && !/^\s/.test(rest)) return null;        // "/darshan" is not the trigger
-  return rest.trim();
+  for (const tr of TRIGGERS) {
+    if (t.slice(0, tr.length).toLowerCase() !== tr) continue;
+    const rest = t.slice(tr.length);
+    if (rest !== '' && !/^\s/.test(rest)) continue;        // "/darshan" and "/pingpong" are not triggers
+    return rest.trim();
+  }
+  return null;
 }
 
 /** Digits only, so "+91 98765-43210" and "919876543210@s.whatsapp.net" compare equal. */
@@ -83,18 +88,14 @@ export function decide(m, state) {
   if (body === null && m.replyToBot && typeof m.text === 'string' && m.text.trim()) body = m.text.trim();
   // @mentioning the assistant works like a trigger (groups too); the @number itself is dropped.
   if (body === null && m.mentionsBot && typeof m.text === 'string') { const t = m.text.replace(/@\d{6,}/g, '').trim(); if (t) body = t; }
-  if (body === null) {
-    // "/ping ..." is the owner's line to Orchestra; anyone else's /ping is never read.
-    const o = isOwner ? stripOrchestra(m.text) : null;
-    return o ? { kind: 'orchestra', text: o } : { kind: 'ignore' };
-  }               // privacy: never look further
+  if (body === null) return { kind: 'ignore' };   // privacy: never look further
 
   if (isOwner) {
     const o = stripOrchestra(body);
     if (o !== null) return o ? { kind: 'orchestra', text: o } : { kind: 'answer', question: 'help', owner: true };
-    if (/^(pause|stop)$/i.test(body)) return { kind: state.paused ? 'resume' : 'pause' };   // /darsh pause toggles
+    if (/^(pause|stop)$/i.test(body)) return { kind: state.paused ? 'resume' : 'pause' };   // /ping pause toggles
     if (/^(resume|unpause|start)$/i.test(body)) return { kind: 'resume' };
-    const a = body.match(/^(y|yes|n|no)\s*#?(\d+)$/i);       // "/darsh y12" works from any owner number
+    const a = body.match(/^(y|yes|n|no)\s*#?(\d+)$/i);       // "/ping y12" works from any owner number
     if (a) return { kind: /^y/i.test(a[1]) ? 'approve' : 'deny', id: Number(a[2]) };
     return { kind: 'answer', question: body || 'help', owner: true };   // everything else: the assistant decides
   }
@@ -109,16 +110,16 @@ export function decide(m, state) {
 }
 
 export const HELP = `Commands (owner only)
-/darsh <question>: ask anywhere
-/darsh allow <number>: let someone use the assistant
-/darsh revoke <number>: remove them
-/darsh list: who can use it
-/darsh pause | resume: off/on for others
-/darsh dev <change>: edit my own code (asks you first, tests, then restarts)
-/ping <text>: send it to your Orchestra chats (it picks the right chat) and get the answer here
-Ask naturally for reminders or scheduled messages, e.g. /darsh remind me at 7am to call mom
+/ping <question>: ask anywhere (/darsh works too)
+/ping allow <number>: let someone use the assistant
+/ping revoke <number>: remove them
+/ping list: who can use it
+/ping pause | resume: off/on for others
+/ping dev <change>: edit my own code (asks you first, tests, then restarts)
+/ping orch <text>: send it to your Orchestra chats (it picks the right chat) and get the answer here
+Ask naturally for reminders or scheduled messages, e.g. /ping remind me at 7am to call mom
 In this chat: y<id> approves a request, n<id> ignores it.
-Your own chats with me need no /darsh. Elsewhere, only /darsh messages and replies to me are read.`;
+Your own chats with me need no /ping. Elsewhere, only /ping (or /darsh) messages and replies to me are read.`;
 
 /** WhatsApp-native formatting: code stays exact; **bold** -> *bold*, # header -> *header*, [label](url) -> label (url), no em dashes. */
 export function whatsappify(text) {

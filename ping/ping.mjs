@@ -1,5 +1,5 @@
 // Ping: WhatsApp assistant on the owner's number (Baileys = WhatsApp "Linked device").
-// Privacy: every message goes through rules.decide() first; anything not starting with /darsh
+// Privacy: every message goes through rules.decide() first; anything not starting with /ping
 // is dropped there: never logged, stored or sent to an AI.
 import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage, normalizeMessageContent } from 'baileys';
 import { transcribe } from './tools.mjs';
@@ -12,7 +12,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { merge, markDeleted, newId } from './sync-state.mjs';
-import { scrub, registerSecret } from './guard.mjs';
+import { scrub, registerSecret, unprovenClaim } from './guard.mjs';
+import { connectorSpecs, isConnector, runConnector } from './connectors.mjs';
 import { decide, digits, HELP, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT, whatsappify, splitBursts } from './rules.mjs';
 import { TZ, nowLine, pickTools, trimHistory, createSlots, shorten, isFresh } from './sense.mjs';
 import { applyDev, undoLastDev, replay, listChanges } from './selfedit.mjs';
@@ -45,10 +46,10 @@ const INSTANCE = Number(process.env.PING_INSTANCE || 1);
 const ROLE = process.env.PING_ROLE || 'primary';
 const STUDIO = process.env.STUDIO_URL || 'http://127.0.0.1:3430';
 const STANDBY_DELAY = Number(process.env.PING_STANDBY_DELAY || 30_000);
-// Interrupt: '/darsh stop' (cancel, wait, nvm) drops the answer still being worked on in that chat.
+// Interrupt: '/ping stop' (cancel, wait, nvm) drops the answer still being worked on in that chat.
 const inflight = new Map();
 const isStopWord = (q) => /^\s*(stop|cancel|wait|nvm|never\s*mind|abort)\s*[.!]*\s*$/i.test(String(q || ''));
-const HISTORY_TURNS = 10;                   // per chat, in memory only, /darsh messages only
+const HISTORY_TURNS = 10;                   // per chat, in memory only, /ping messages only
 const RATE_PER_HOUR = 30;                   // per non-owner person
 
 // Personality lives in personality.md: edit it any time; it's re-read on every request.
@@ -108,7 +109,7 @@ const sentIds = new Set((() => { try { return JSON.parse(fs.readFileSync(SENT_FI
 const _add = sentIds.add.bind(sentIds);
 sentIds.add = (id) => { _add(id); const all = [...sentIds].slice(-2000); try { fs.writeFileSync(SENT_FILE, JSON.stringify(all)); } catch {} return sentIds; };
 const recentKeys = new Map();               // chatId -> [{ key, senderName, senderNumber, fromMe, isAssistant }] (RAM only, no text)
-const pendingMsgs = new Map();              // request id -> original /darsh message (RAM only, for its attachment)
+const pendingMsgs = new Map();              // request id -> original /ping message (RAM only, for its attachment)
 const pendingDev = new Map();               // request id -> proposed code change (RAM only)
 let retries = 0;                            // reconnect backoff counter
 let live = null;                            // { send, react, toSelf, selfJid, selfIds } for the current connection
@@ -181,10 +182,21 @@ let openSock = null;
 async function wire(ms = 90_000) { const end = Date.now() + ms; while (!openSock) { if (Date.now() > end) throw new Error('WhatsApp is not connected'); await nap(300); } return openSock; }
 async function post(jid, content, opts) {
   const used = await wire();
-  try { return await used.sendMessage(jid, content, opts); }
-  catch (e) { await nap(800); if (openSock === used) throw e; log('connection dropped while sending, trying again'); return (await wire()).sendMessage(jid, content, opts); }
+  const within = (q, ms = 30_000) => Promise.race([q, nap(ms).then(() => { throw new Error('WhatsApp send timed out'); })]);
+  try { return await within(used.sendMessage(jid, content, opts)); }
+  catch (e) { await nap(800); if (openSock === used) throw e; log('connection dropped while sending, trying again'); return within((await wire()).sendMessage(jid, content, opts)); }
 }
-const typing = (state, jid) => openSock?.sendPresenceUpdate(state, jid).catch(() => {});
+// Watchdog ladder: a link that looks open but no longer answers is dropped (which reconnects); offline for 15 min, the process restarts.
+let deaf = 0, downSince = 0;
+setInterval(async () => {
+  const s = openSock;
+  if (!s) { downSince ||= Date.now(); if (Date.now() - downSince > 15 * 60_000) { log('watchdog: offline for 15 min, restarting'); process.exit(1); } return; }
+  downSince = 0;
+  const ok = await Promise.race([s.sendPresenceUpdate('available').then(() => true, () => false), nap(15_000).then(() => false)]);
+  if (ok) { deaf = 0; return; }
+  if (++deaf >= 2 && openSock === s) { deaf = 0; log('watchdog: WhatsApp stopped answering, reconnecting'); try { s.end(new Error('watchdog')); } catch {} }
+}, 5 * 60_000).unref();
+const typing = (state, jid) => openSock && Promise.race([openSock.sendPresenceUpdate(state, jid), nap(8000)]).catch(() => {});
 
 // Full pause: a flag file tells the cloud script to shut the gateway, free pool and Orchestra down
 function pauseFlag(on) {
@@ -259,7 +271,7 @@ async function chatOnce(body, timeoutMs, opts = {}) {
   return { ...(await tryOne(FALLBACK.url, FALLBACK.key, FALLBACK.model, timeoutMs)), via: 'fallback' };
 }
 
-// attachment = { kind: 'text', name, text } | { kind: 'image', dataUrl } (only from /darsh messages)
+// attachment = { kind: 'text', name, text } | { kind: 'image', dataUrl } (only from /ping messages)
 async function ask(number, question, attachment, ctx = {}) {
   const thread = ctx.threadId || ctx.chatId || number;
   const h = history.get(thread) || [];
@@ -272,15 +284,17 @@ async function ask(number, question, attachment, ctx = {}) {
   const isGroup = ctx.chatId?.endsWith('@g.us');
   const factScope = (owner && !isGroup) ? 'owner' : String(thread);
   const speakerNote = ctx.senderName ? `\n\nSpeaking with: ${ctx.senderName}.` : '';
-  const allTools = owner ? [...TOOL_SPECS, ...OWNER_TOOL_SPECS] : TOOL_SPECS;
+  const allTools = owner ? [...TOOL_SPECS, ...OWNER_TOOL_SPECS, ...connectorSpecs()] : TOOL_SPECS;
   const past = trimHistory(h), recent = past.slice(-2).map(m => m.content.slice(0, 300)).join('\n');
   let tools = pickTools(allTools, String(question || '').slice(0, 2000), recent);
   // The fixed part goes first and never changes between messages, so the model provider can cache it. Time and tasks go last.
   const jobs = owner && !isGroup && (state.jobs || []).some(j => j.status !== 'done') ? `\n[scheduled now:\n${describeJobs(state)}]` : '';
   const stamp = nowLine(Date.now(), h.at(-1)?.at) + jobs;
-  if (Array.isArray(userMsg.content)) userMsg.content[0].text = `${stamp}\n${userContent}`; else userMsg.content = `${stamp}\n${userContent}`;
-  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + (owner ? OWNER_NOTE() : LENGTH_NOTE) + AUDIENCE_NOTE(isGroup, owner) + speakerNote + formatFacts(factScope) }, ...past, userMsg];
-  const files = [], t0 = Date.now(); let calls = 0, tokens = 0, cached = 0;
+  const mark = past.length ? '[NEW MESSAGE: reply to this one. Earlier turns above are background only]\n' : '';
+  if (Array.isArray(userMsg.content)) userMsg.content[0].text = `${stamp}\n${mark}${userContent}`; else userMsg.content = `${stamp}\n${mark}${userContent}`;
+  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + (owner ? OWNER_NOTE() : LENGTH_NOTE) + AUDIENCE_NOTE(isGroup, owner) + speakerNote + formatFacts(factScope, undefined, `${question || ''} ${recent}`) }, ...past, userMsg];
+  const used = [],
+    files = [], worked = new Set(), t0 = Date.now(); let calls = 0, tokens = 0, cached = 0, nagged = false;
   ctx.untrusted = /data only:|\[Attached file:/.test(userContent);      // someone else's words are in this turn
   const ROUNDS = 7;
   for (let round = 0; round < ROUNDS; round++) {
@@ -298,26 +312,33 @@ async function ask(number, question, attachment, ctx = {}) {
         if (['web_search', 'read_webpage', 'read_whatsapp_chat', 'use_browser'].includes(tc.function.name)) ctx.untrusted = true;
         try {
           const args = JSON.parse(tc.function.arguments || '{}');
-          const out = OWNER_TOOL_SPECS.some(t => t.function.name === tc.function.name)
+          if (isConnector(tc.function.name)) ctx.untrusted = true;
+          const out = isConnector(tc.function.name) ? (owner ? await runConnector(tc.function.name, args) : { note: 'Not allowed.' })
+            : OWNER_TOOL_SPECS.some(t => t.function.name === tc.function.name)
             ? (owner ? await ownerTool(tc.function.name, args, ctx) : { note: 'Not allowed.' })
             : await runTool(tc.function.name, args, { scope: factScope });
           if (out.file) files.push({ ...out.file, checkText: [args.filename, args.title, args.text, args.content, args.question, ...(Array.isArray(args.options) ? args.options : [])].filter(Boolean).join('\n') });
           note = out.note;
         } catch (e) { note = `Failed: ${e.message}`; }
+        if (!String(note).startsWith('Failed') && !/^Not allowed/.test(note)) worked.add(tc.function.name);
+        used.push(`${tc.function.name}: ${String(note).replace(/\s+/g, ' ').slice(0, 140)}`);
         log('tool', tc.function.name, note.startsWith('Failed') ? 'failed' : 'ok');
         messages.push({ role: 'tool', tool_call_id: tc.id, content: String(note).slice(0, 9000) });
       }
       continue;
     }
-    const rawAnswer = (msg.content || '').trim().replace(/^\/darsh\b\s*/i, ''); // never echo the trigger (loop guard)
+    const rawAnswer = (msg.content || '').trim().replace(/^\/ping\b\s*/i, ''); // never echo the trigger (loop guard)
     const { reaction, text: answer } = parseReaction(rawAnswer);
     if (!answer && !reaction && !files.length && !last) { log('empty answer, asking again'); messages.push({ role: 'user', content: '[your reply was empty. answer the message above]' }); continue; }
+    const claim = unprovenClaim(answer, worked);
+    if (claim && !last && !nagged) { nagged = true; log('reply claimed without doing it:', claim); messages.push({ role: 'assistant', content: rawAnswer }, { role: 'user', content: `[check: you said "${claim}" but no tool did that this turn. either call the tool now, or reply honestly without claiming it]` }); continue; }
     const day = fmt(Date.now()).split(',').slice(0, 2).join(); if (stats.day !== day) Object.assign(stats, { day, answers: 0, calls: 0, tokens: 0, cached: 0 });
     stats.answers++; stats.calls += calls; stats.tokens += tokens; stats.cached += cached;
     log('reply', files.length ? `with ${files.length} file(s)` : reaction ? 'with reaction' : 'text only', `in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${calls} step(s), ${tokens} tokens read (${cached} cached)`);
     const at = Date.now(), summary = String(userContent).slice(0, 2000);
     history.set(thread, [...(history.get(thread) || []), { role: 'user', content: summary, at }, { role: 'assistant', content: answer || (reaction ? `(reacted ${reaction})` : '(sent a file)'), at }].slice(-HISTORY_TURNS * 2));
-    return { text: answer || (reaction || files.length ? '' : 'my brain went blank on that one, send it again?'), files, reaction };
+    const why = `*why this reply*\n${used.length ? used.map(u => '- ' + u).join('\n') : '- no tools, answered from the chat itself'}\n_${calls} model call(s), ${((Date.now() - t0) / 1000).toFixed(1)} s, ${tokens} tokens read (${cached} cached), ${fmt(t0)}_`;
+    return { text: answer || (reaction || files.length ? '' : 'my brain went blank on that one, send it again?'), files, reaction, why };
   }
 }
 
@@ -347,14 +368,14 @@ async function ownerTool(name, args, ctx) {
         const a = Object.entries(state.allowed).map(([n, v]) => `${v.name || ''} +${n}`.trim());
         return { note: `Can use the assistant: ${a.join(', ') || 'nobody yet'}. Owners: you${(state.owners || []).map(o => ', +' + o).join('')}.${state.paused ? ' Paused for others.' : ''}` };
       }
-      case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); return { note: 'Paused replies for everyone except you. (Switching the AI off fully only happens with the exact command /darsh pause.)' };
+      case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); return { note: 'Paused replies for everyone except you. (Switching the AI off fully only happens with the exact command /ping pause.)' };
       case 'resume': state.paused = false; state.pausedAt = Date.now(); state.fullPause = false; save(); pauseFlag(false); return { note: 'Resumed.' };
       case 'allow': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.allowed[num] = { name: named?.[0] || '', since: new Date().toISOString() }; save(); return { note: `+${num} can now use the assistant.` };
       case 'remove': markDeleted(state, 'allowed', num); markDeleted(state, 'owner', num); delete state.allowed[num]; state.owners = (state.owners || []).filter(o => o !== num); history.delete(num); clearFacts(num); save(); return { note: `+${num} removed.` };
       case 'bypass': if (num.length < 8) return { note: 'Need a number with country code.' };
-        if ((state.owners || []).includes(num)) return { note: `+${num} is an owner and already needs no /darsh. Owners keep their role.` };
-        state.allowed[num] = { ...(state.allowed[num] || {}), name: state.allowed[num]?.name || named?.[0] || '', since: new Date().toISOString(), bypass: true }; save(); return { note: `+${num} can now talk to the assistant without /darsh.` };
+        if ((state.owners || []).includes(num)) return { note: `+${num} is an owner and already needs no /ping. Owners keep their role.` };
+        state.allowed[num] = { ...(state.allowed[num] || {}), name: state.allowed[num]?.name || named?.[0] || '', since: new Date().toISOString(), bypass: true }; save(); return { note: `+${num} can now talk to the assistant without /ping.` };
       case 'make_owner': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.owners = [...new Set([...(state.owners || []), num])]; state.ownersT = { ...(state.ownersT || {}), [num]: Date.now() }; save(); return { note: `+${num} is now an owner.` };
     }
@@ -413,7 +434,7 @@ async function ownerTool(name, args, ctx) {
     if (!chatId) return { note: `I can't find a recent chat matching "${args.chat}".` };
     const recent = recentKeys.get(chatId) || [];
     const key = findReactionTarget(recent, { target: args.target, currentMsgId: ctx.msgKey?.id, currentKey: ctx.msgKey, quoted: chatId === ctx.chatId ? ctx.quoted : null, contacts: state.contacts, allowed: state.allowed });
-    if (!key) return { note: 'Could not find that message in recent chat history. Reply to the message with /darsh and say "delete this".' };
+    if (!key) return { note: 'Could not find that message in recent chat history. Reply to the message with /ping and say "delete this".' };
     const entry = recent.find(e => e.key.id === key.id) || {};
     const mine = !!(key.fromMe || entry.fromMe);
     const scope = args.scope === 'me' || !mine ? 'me' : 'everyone';
@@ -452,14 +473,17 @@ async function ownerTool(name, args, ctx) {
       contacts: state.contacts,
       allowed: state.allowed,
     });
-    if (!key) return { note: 'Could not find that message in recent chat history. Try replying to the message with /darsh.' };
+    if (!key) return { note: 'Could not find that message in recent chat history. Try replying to the message with /ping.' };
     await live?.react(ctx.chatId, key, args.emoji);
     return { note: args.emoji ? `Reacted with ${args.emoji}.` : 'Reaction removed.' };
   }
   const at = parseWhen(args.when);
   if (name === 'schedule_reminder') {
-    const id = addJob(state, { type: 'reminder', at, to: 'self', toLabel: 'you', text: String(args.text), status: 'active' }, INSTANCE); save();
-    return { note: `Reminder #${id} set for ${fmt(at)}.` };
+    const every = Math.round(Number(args.every_minutes) || 0);
+    if (every && (every < 15 || every > 10080)) return { note: 'Failed: a repeat must be between 15 minutes and 7 days.' };
+    if (every && (state.jobs || []).filter(j => j.every && j.status === 'active').length >= 10) return { note: 'Failed: already 10 repeating reminders. Cancel one first.' };
+    const id = addJob(state, { type: 'reminder', at, to: 'self', toLabel: 'you', text: String(args.text), status: 'active', ...(every ? { every } : {}) }, INSTANCE); save();
+    return { note: `Reminder #${id} set for ${fmt(at)}${every ? `, then every ${every >= 1440 && every % 1440 === 0 ? every / 1440 + ' day(s)' : every + ' min'}` : ''}.` };
   }
   if (name === 'schedule_message') {
     const raw = String(args.to || '').trim();
@@ -505,6 +529,11 @@ setInterval(async () => {
       else await live.send(j.to, j.text);
       log('job fired', j.type, j.id);
     } catch (e) { log('job failed', j.id, e.message); }
+    if (j.type === 'reminder' && j.every && !j.cancelled) {     // repeating: queue the next one
+      let next = j.at + j.every * 60_000; while (next <= Date.now()) next += j.every * 60_000;
+      const id = addJob(state, { type: 'reminder', at: next, to: 'self', toLabel: 'you', text: j.text, status: 'active', every: j.every }, INSTANCE); save();
+      log('repeat queued', id);
+    }
   }
   for (const j of skipped) await live.toSelf(`Skipped scheduled message #${j.id} to ${j.toLabel}: it was due ${fmt(j.at)} while I was offline.`).catch(() => {});
   for (const j of blocked) await live.toSelf(`Safeguard: auto-blocked scheduled message #${j.id} to ${j.toLabel || targetLabel(j.to)} because logs, reports, and assistant activity info can only be sent to #me.`).catch(() => {});
@@ -549,7 +578,7 @@ async function proposeDev(instruction) {
   return parseDevReply(text, DIR);
 }
 
-// Read an attachment from a /darsh message (called only after the privacy gate passed).
+// Read an attachment from a /ping message (called only after the privacy gate passed).
 async function readAttachment(msg) {
   const body = normalizeMessageContent(msg.message) || {}, doc = body.documentMessage, img = body.imageMessage;
   if (!doc && !img) return null;
@@ -585,6 +614,8 @@ async function start() {
   const selfJid = () => (sock.user?.id ? jidNormalizedUser(sock.user.id) : null);   // null until connected
   safeSelf = selfJid;
   const ownSelfIds = () => [sock.user?.id, sock.user?.lid].filter(Boolean);
+  // Receipts: quote one of Ping's replies with "why" (owner only) to see what it did, with no model call.
+  const receipts = new Map(); let nextWhy = '';
   const sendRaw = async (jid, text, quoted) => {
     const clean = scrub(text);
     if (clean.hit) log('redacted a secret from an outgoing message');
@@ -592,6 +623,7 @@ async function start() {
     if (m?.key?.id) {
       sentIds.add(m.key.id);
       recordKey(jid, { key: m.key, ts: Math.floor(Date.now() / 1000), senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
+      if (nextWhy) { receipts.set(m.key.id, nextWhy); if (receipts.size > 300) receipts.delete(receipts.keys().next().value); }
     }
   };
   // System notes go ONLY to the linked account's own "Message yourself" chat, never to any other number.
@@ -636,6 +668,7 @@ async function start() {
     }
     // WhatsApp formatting, then 1 to 3 short bursts; only the first one quotes the message
     // Anti-ban safety: cap length, rate-limit per chat and overall, always pause like a human before sending
+    nextWhy = res.why || '';
     let text = whatsappify(res.text);
     const free = owner || mineJid(jid);
     if (!free) { text = shorten(text, SAFE_MAX); slots.take(jid); }
@@ -647,6 +680,7 @@ async function start() {
       if (i) { await typing('composing', jid); await new Promise(r => setTimeout(r, Math.min(1500, 300 + bursts[i].length * 8))); }
       await send(jid, bursts[i], i === 0 ? quoted : undefined, owner);
     }
+    nextWhy = '';
   };
   const react = async (jid, key, emoji) => {
     const m = await post(jid, { react: { text: emoji, key } });
@@ -683,8 +717,8 @@ async function start() {
             await toSelf(`${p.name} (+${p.number}) approved. Answering them now.`);
             const orig = pendingMsgs.get(id); pendingMsgs.delete(id);
             const att = orig ? await readAttachment(orig).catch(() => null) : null;
-            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number), senderName: p.name }).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /darsh pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
-            await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/darsh ' + p.question } });
+            const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number), senderName: p.name }).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /ping pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+            await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/ping ' + p.question } });
               }
   live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid, selfIds: ownSelfIds };
   curSock = sock;
@@ -756,7 +790,7 @@ async function start() {
         const isGroup = chatId?.endsWith('@g.us');
         let senderJid = isGroup ? (msg.key.participantAlt || msg.key.participantPn || msg.key.participant)
                                 : (msg.key.remoteJidAlt || chatId);
-        // WhatsApp may show people under an anonymous id (@lid). For /darsh messages only, map it back
+        // WhatsApp may show people under an anonymous id (@lid). For /ping messages only, map it back
         // to the phone number so owners and approved people are recognised.
         if (senderJid?.endsWith('@lid')) {   // local lookup only, no network, no text read
           const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(senderJid).catch(() => null);
@@ -776,7 +810,7 @@ async function start() {
         const mentionsBot = !fromMe && mentioned.some(j => ownNums.includes(digits(j)));
         const m = { text, fromMe, inSelfChat, replyToBot, mentionsBot, senderNumber: digits(senderJid), senderName: msg.pushName, chatId };
 
-        const d = decide(m, state);                     // privacy gate: non-/darsh stops here
+        const d = decide(m, state);                     // privacy gate: non-/ping stops here
         if (d.kind === 'ignore') continue;
         if (d.kind === 'orchestra' && ROLE !== 'primary') continue;   // Orchestra lives on the laptop
         log('action', d.kind);
@@ -799,15 +833,15 @@ async function start() {
               await send(chatId, `Allowed:\n${who}${state.paused ? '\n(paused)' : ''}`, msg); break;
             }
             case 'allow': if (d.number) { state.allowed[d.number] = { name: '', since: new Date().toISOString() }; save(); }
-              await send(chatId, `${d.number ? '+' + d.number + ' added.' : 'Give a number: /darsh allow +91…'}`, msg); break;
+              await send(chatId, `${d.number ? '+' + d.number + ' added.' : 'Give a number: /ping allow +91…'}`, msg); break;
             case 'revoke': delete state.allowed[d.number]; history.delete(d.number); clearFacts(d.number); save();
               await send(chatId, `+${d.number} removed.`, msg); break;
             case 'dev': {
-              if (!d.instruction) { await send(chatId, 'Say what to change: /darsh dev <change>', msg); break; }
+              if (!d.instruction) { await send(chatId, 'Say what to change: /ping dev <change>', msg); break; }
               startDev(d.instruction);
               break;
             }
-            case 'pause': state.paused = true; state.pausedAt = Date.now(); state.fullPause = true; save(); pauseFlag(true); await send(chatId, `Paused. Others now get "${PAUSED_TEXT}". Bypass is off until you resume.${process.env.PING_PAUSE_FLAG ? ' The gateway and free pool are shut down too, so no tokens are used. The website stays on.' : ''} Send /darsh pause again to resume.`, msg); break;
+            case 'pause': state.paused = true; state.pausedAt = Date.now(); state.fullPause = true; save(); pauseFlag(true); await send(chatId, `Paused. Others now get "${PAUSED_TEXT}". Bypass is off until you resume.${process.env.PING_PAUSE_FLAG ? ' The gateway and free pool are shut down too, so no tokens are used. The website stays on.' : ''} Send /ping pause again to resume.`, msg); break;
             case 'resume': state.paused = false; state.pausedAt = Date.now(); state.fullPause = false; save(); pauseFlag(false); await send(chatId, `Resumed. Bypass is back on.`, msg); break;
             case 'paused_notice': await send(chatId, PAUSED_TEXT, msg); break;
 
@@ -885,7 +919,8 @@ async function start() {
                 const speaker = d.owner ? 'Darsh' : (state.allowed[m.senderNumber]?.name || m.senderName || '');
                 let eyes = false;
                 const eyesTimer = setTimeout(() => { eyes = true; react(chatId, msg.key, '👀').catch(() => {}); }, 6000);   // honest "working on it" for slow asks
-                const res = await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /darsh pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+                const receipt = d.owner && ci?.stanzaId && /^\s*(why|log|proof)\s*\??\s*$/i.test(d.question || '') ? receipts.get(ci.stanzaId) : null;
+                const res = receipt ? { text: receipt, files: [] } : await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /ping pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
                 clearTimeout(eyesTimer);
                 if (inflight.get(turnKey) === job) inflight.delete(turnKey);
                 if (job.cancelled) { log('dropped a cancelled answer'); break; }

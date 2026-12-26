@@ -43,11 +43,11 @@ function S3(u){let s=t(960,120,'limit hit? hop.',R,64,cl(u/.3));const st=[[420,'
  if(u>1.25)s+=t(880,640-E((u-1.25)/.3)*40,'429',R,56,cl((u-1.25)*4));
  if(u>2.2)s+=t(1340,890,'✓ answered',T,48,cl((u-2.2)*4));return s+cap('runs dry? it quietly moves on.',(u-.3)/.4,1000,O)}
 function S4(u){let s=p('M1120 120 L1700 116 L1704 960 L1118 964 Z',8,K,'#efe7dc')+p('M1120 120 L1700 116 L1701 210 L1119 212 Z',0,'none',T)+t(1240,180,'Ping',`#fff`,40);
- const ms=[['lol ok',0,.1],['bro where r u',0,.5],['/darsh remind me at 7am to call mom',1,1.1],['done. 7:00 am tomorrow ⏰',2,1.9],['/darsh make a poll: pizza or momos',1,2.8],['📊 poll sent',2,3.5]];
+ const ms=[['lol ok',0,.1],['bro where r u',0,.5],['/ping remind me at 7am to call mom',1,1.1],['done. 7:00 am tomorrow ⏰',2,1.9],['/ping make a poll: pizza or momos',1,2.8],['📊 poll sent',2,3.5]];
  ms.forEach(([m,who,at],i)=>{const k=(u-at)/.3;if(k<0)return;const w=m.length*17+60,x=who==1?1680-w:1140,y=240+i*118;s+=g(0,(1-E(k))*30,1,box(x,y,w,80,m,30,who===0?'#999':K,who==1?'#d9fdd3':'#fff',who===0?5:6),0,cl(k*2))});
  const awake=u>1.15;s+=cat(620,470,1.3,{e:awake?'wide':'shut',m:awake?'o':'w',ear:awake?6:0,blink:false},u);
  if(!awake){const z=(u*1.5)%1;s+=t(790,330-z*60,'z',B,40,1-z)+t(830,300-z*60,'Z',B,56,1-z)}else s+=p('M760 300 L790 250 M800 320 L840 280',6,O)+t(420,300,'oh. that is me.',R,44,cl((u-1.2)*3));
- return s+t(400,860,'not my business',B,40,awake?0:1)+cap('lives in your WhatsApp. wakes up for /darsh.',(u-.4)/.4,1030,R,62)}
+ return s+t(400,860,'not my business',B,40,awake?0:1)+cap('lives in your WhatsApp. wakes up for /ping.',(u-.4)/.4,1030,R,62)}
 function S5(u){let s=t(960,110,'and it got paws.',R,72,cl(u/.3));const P=[(x)=>{let q=box(x-260,220,520,520);q+=p(`M${x-220} 600 L${x+220} 600`,7);for(let i=0;i<4;i++){const bx=x-200+((u*160+i*110)%420);q+=box(bx,560,40,36,'',0,K,'#ffe9b8',5)}for(let i=0;i<3;i++)q+=cat(x-150+i*150,440,.55,{ph:i,wave:i==1},u);return q+t(x,800,'splits big jobs',B,40)},
  (x)=>{let q=box(x-260,220,520,520)+p(`M${x-260} 280 L${x+260} 278`,6)+box(x-200,340,300,40,'',0,K,'#eef5ff',5)+box(x-200,400,400,30,'',0,K,G,4)+box(x-200,450,340,30,'',0,K,G,4);const k=(u*1.2)%1,cx=lerp(x+170,x+40,E(k*1.5)),cy=lerp(660,470,E(k*1.5));q+=g(cx,cy,1,p('M0 0 L0 40 L10 30 L22 52 L30 48 L18 26 L32 26 Z',5,K,'#fff'));if(k>.6)q+=`<circle cx="${x+40}" cy="${470}" r="${(k-.6)*90}" fill="none" stroke="${O}" stroke-width="5" opacity="${1-(k-.6)*2.5}"/>`;return q+cat(x+150,600,.45,{e:'happy'},u)+t(x,800,'its own browser',B,40)},
  (x)=>{let q=box(x-260,220,520,520)+cat(x,470,.6,{e:'cool'},u);const dv=[['mac',x-170,300,120,80],['windows',x+60,300,120,80],['linux',x-170,560,110,70],['android',x+100,540,60,100]];dv.forEach(([n,a,b,w,h],i)=>{const k=BK((u-1-.15*i)/.3);if(k<=0)return;q+=g(a+w/2,b+h/2,k,box(-w/2,-h/2,w,h,n,20))});return q+t(x,800,'Mac, Windows, Linux, Android',B,36)}];
@@ -57,7 +57,7 @@ function S6(u){let s='';const press=E((u-.0)/.5),back=E((u-.8)/.3);s+=box(1150,5
  if(u>.45){const k=BK((u-.45)/.3);s+=g(1340,330,k,box(-260,-100,520,180,'',0,K)+t(0,-30,'ask first?',K,52)+box(-190,10,150,60,'yes',36,'#fff',T)+box(40,10,150,60,'no',36,R))}
  return s+cap('asks before it presses anything risky.',(u-.2)/.3,1000,R,64)}
 function S7(u){let s=p('M500 640 L1420 636',8);s+=loaf(620,500,1,u)+cat(960,440,1.1,{wave:true,e:'happy',m:'o'},u)+cat(1290,480,.95,{e:'cool'},u);
- s+=t(640,700,'bread',B,32)+t(960,700,'ping',B,32)+t(1290,700,'management',B,32)+t(960,150,'ok bye. /darsh if u need me',R,48,cl(u/.3));
+ s+=t(640,700,'bread',B,32)+t(960,700,'ping',B,32)+t(1290,700,'management',B,32)+t(960,150,'ok bye. /ping if u need me',R,48,cl(u/.3));
  const k=cl((u-.5)/.25);s+=g(1620,330,2.2-1.2*E(k),p('M-190 -70 L190 -80 L196 70 L-186 78 Z',9,R)+t(0,30,'cost: ₹0',R,84),-8,k);
  return s+t(960,880,'pingbot.pages.dev',K,104,cl((u-.9)/.4))+t(960,980,'open source · runs on one tiny VM',B,48,cl((u-1.2)/.4))}
 
