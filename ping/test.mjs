@@ -320,5 +320,18 @@ test('self-edit places small edits and refuses unclear ones', () => {
   const ok = parseDevReply(JSON.stringify({ summary: 'x', edits: [{ path: 'sense.mjs', old: "process.env.PING_TZ || 'Asia/Kolkata'", new: "'UTC'" }] }), dir);
   assert.ok(ok.files[0].content.includes("export const TZ = 'UTC';"));
   assert.throws(() => parseDevReply(JSON.stringify({ edits: [{ path: 'sense.mjs', old: 'const', new: 'let' }] }), dir), /place/);
-  assert.throws(() => parseDevReply(JSON.stringify({ edits: [{ path: 'guard.mjs', old: 'a', new: 'b' }] }), dir), /refused/);
+  assert.throws(() => parseDevReply(JSON.stringify({ edits: [{ path: 'package.json', old: 'a', new: 'b' }] }), dir), /refused/);
+});
+
+test('full unlock: the linked account can lose and regain the owner role', () => {
+  const s = { allowed: {}, pending: {}, owners: ['919000000005'], mainOwnerOff: true };
+  assert.equal(decide({ text: '/ping list', fromMe: true, chatId: 'g@g.us' }, s).kind, 'request');
+  assert.equal(decide({ text: 'y3', fromMe: true, inSelfChat: true, chatId: 'me@s.whatsapp.net' }, s).kind === 'approve', false);
+  assert.equal(decide({ text: '/ping list', senderNumber: '919000000005', chatId: 'x@s.whatsapp.net' }, s).owner, true);
+  s.mainOwnerOff = false;
+  assert.equal(decide({ text: '/ping list', fromMe: true, chatId: 'g@g.us' }, s).owner, true);
+});
+import { EDITABLE as EDITABLE_ALL } from './selfedit.mjs';
+test('full unlock: the safety files are editable', () => {
+  assert.ok(EDITABLE_ALL.includes('guard.mjs') && EDITABLE_ALL.includes('selfedit.mjs'));
 });

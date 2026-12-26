@@ -5,8 +5,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-// guard.mjs and selfedit.mjs are deliberately NOT editable: they are the safety parts.
-export const EDITABLE = ['ping.mjs', 'rules.mjs', 'tools.mjs', 'owner.mjs', 'web.mjs', 'extras.mjs', 'sense.mjs', 'personality.md', 'test.mjs'];
+// Full unlock (owner's choice, 26 Dec 2026): the safety files guard.mjs and selfedit.mjs are editable too.
+export const EDITABLE = ['ping.mjs', 'rules.mjs', 'tools.mjs', 'owner.mjs', 'web.mjs', 'extras.mjs', 'sense.mjs', 'personality.md', 'test.mjs', 'guard.mjs', 'selfedit.mjs', 'selfedit.test.mjs'];
 
 const STORE = '.selfedit';
 const KEEP = 10;

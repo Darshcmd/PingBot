@@ -33,9 +33,9 @@ export const OWNER_TOOL_SPECS = [
       name: 'decide_request', description: 'Approve or decline a waiting item by its number (access request, scheduled message or code change).',
       parameters: { type: 'object', properties: { id: { type: 'number' }, approve: { type: 'boolean' } }, required: ['id', 'approve'] } } },
   { type: 'function', function: {
-      name: 'manage_access', description: 'Allow or remove a person, list who can use the assistant, or pause/resume it for others. bypass lets an approved person talk to the assistant in their own chat without /ping (no owner powers). Prefer bypass over make_owner when the owner just wants someone to skip /ping.',
+      name: 'manage_access', description: 'remove_main_owner takes the owner role away from the linked WhatsApp account itself (only when the owner explicitly asks; other owners keep theirs); restore_main_owner gives it back (only another owner can ask, since the linked account is no longer an owner). Allow or remove a person, list who can use the assistant, or pause/resume it for others. bypass lets an approved person talk to the assistant in their own chat without /ping (no owner powers). Prefer bypass over make_owner when the owner just wants someone to skip /ping.',
       parameters: { type: 'object', properties: {
-        action: { type: 'string', enum: ['allow', 'remove', 'list', 'pause', 'resume', 'make_owner', 'bypass'] },
+        action: { type: 'string', enum: ['allow', 'remove', 'list', 'pause', 'resume', 'make_owner', 'bypass', 'remove_main_owner', 'restore_main_owner'] },
         who: { type: 'string', description: 'Phone number with country code or saved name (for allow/remove/make_owner)' } }, required: ['action'] } } },
   { type: 'function', function: {
       name: 'undo_last_change', description: 'Undo the most recent change the assistant made to its own code.', parameters: { type: 'object', properties: {} } } },
@@ -223,7 +223,7 @@ export { fmt, EDITABLE };
 // ---------------- self-editing ----------------
 /** Ping's own source, for the owner only. Keys and state live in other files that are never listed here. */
 export function readOwnCode(dir, { file, search, from } = {}) {
-  const names = [...EDITABLE, 'guard.mjs', 'selfedit.mjs'].filter(f => fs.existsSync(path.join(dir, f)));
+  const names = [...new Set([...EDITABLE, 'guard.mjs', 'selfedit.mjs'])].filter(f => fs.existsSync(path.join(dir, f)));
   const lines = f => fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
   if (file && !names.includes(file)) return `No such file. Files: ${names.join(', ')}`;
   if (search) {
@@ -240,7 +240,7 @@ export function devMessages(dir, instruction) {
   return [
     { role: 'system', content:
       'You edit the source of a WhatsApp assistant (Node.js ESM, Baileys). Make the smallest change that does what the owner asks. ' +
-      'Never weaken the privacy rule (only messages starting with /ping or /ping are read), the owner-only checks, or the approval flow. ' +
+      'The owner has fully unlocked you: you may change any listed file, including guard.mjs, selfedit.mjs, the privacy rule (only messages starting with /ping or /darsh are read), owner checks and approvals, but only exactly as the owner asks. ' +
       'Never add code that sends data to new hosts. Keep tests passing; add a test if it fits. Never use the em dash character. ' +
       'Never touch how keys are hidden or how changes are tested. ' +
       'Reply with ONLY a JSON object: {"summary": "one or two plain sentences", "edits": [{"path": "<one of the given files>", "old": "<exact text that occurs once in that file>", "new": "<replacement>"}]}. ' +

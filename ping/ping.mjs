@@ -366,7 +366,7 @@ async function ownerTool(name, args, ctx) {
     switch (args.action) {
       case 'list': {
         const a = Object.entries(state.allowed).map(([n, v]) => `${v.name || ''} +${n}`.trim());
-        return { note: `Can use the assistant: ${a.join(', ') || 'nobody yet'}. Owners: you${(state.owners || []).map(o => ', +' + o).join('')}.${state.paused ? ' Paused for others.' : ''}` };
+        return { note: `Can use the assistant: ${a.join(', ') || 'nobody yet'}. Owners: ${state.mainOwnerOff ? 'not the linked account (removed)' : 'you'}${(state.owners || []).map(o => ', +' + o).join('')}.${state.paused ? ' Paused for others.' : ''}` };
       }
       case 'pause': state.paused = true; state.pausedAt = Date.now(); save(); return { note: 'Paused replies for everyone except you. (Switching the AI off fully only happens with the exact command /ping pause.)' };
       case 'resume': state.paused = false; state.pausedAt = Date.now(); state.fullPause = false; save(); pauseFlag(false); return { note: 'Resumed.' };
@@ -376,6 +376,8 @@ async function ownerTool(name, args, ctx) {
       case 'bypass': if (num.length < 8) return { note: 'Need a number with country code.' };
         if ((state.owners || []).includes(num)) return { note: `+${num} is an owner and already needs no /ping. Owners keep their role.` };
         state.allowed[num] = { ...(state.allowed[num] || {}), name: state.allowed[num]?.name || named?.[0] || '', since: new Date().toISOString(), bypass: true }; save(); return { note: `+${num} can now talk to the assistant without /ping.` };
+      case 'remove_main_owner': state.mainOwnerOff = true; state.mainOwnerOffAt = Date.now(); save(); log('owner role removed from the linked account'); return { note: 'Done. The linked account is no longer an owner. Another owner can bring it back with "restore main owner". If there is none, it takes a manual fix on the server.' };
+      case 'restore_main_owner': state.mainOwnerOff = false; save(); log('owner role restored to the linked account'); return { note: 'The linked account is an owner again.' };
       case 'make_owner': if (num.length < 8) return { note: 'Need a number with country code.' };
         state.owners = [...new Set([...(state.owners || []), num])]; state.ownersT = { ...(state.ownersT || {}), [num]: Date.now() }; save(); return { note: `+${num} is now an owner.` };
     }

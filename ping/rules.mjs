@@ -68,10 +68,11 @@ export function parseReaction(text) {
  * state = { allowed: {number: {...}}, pending: {id: {...}}, paused }
  */
 export function decide(m, state) {
-  const isOwner = !!m.fromMe || (state.owners || []).includes(digits(m.senderNumber));
+  const mainOwner = !!m.fromMe && !state.mainOwnerOff;          // the linked account, unless its owner role was removed
+  const isOwner = mainOwner || (state.owners || []).includes(digits(m.senderNumber));
 
   // Approval replies without the trigger are only read in the linked account's own "Message yourself" chat.
-  if (m.fromMe && m.inSelfChat && typeof m.text === 'string') {
+  if (mainOwner && m.inSelfChat && typeof m.text === 'string') {
     const a = m.text.trim().match(/^(y|yes|n|no)\s*#?(\d+)$/i);
     if (a) return { kind: /^y/i.test(a[1]) ? 'approve' : 'deny', id: Number(a[2]) };
   }
