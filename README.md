@@ -17,8 +17,8 @@
 </p>
 
 <p align="center">
-  <a href="brag-output/brag.mp4"><img src="brag-output/brag.jpg" alt="Watch the two minute PingBot video, told by the cats" width="70%"></a><br>
-  <sub>▶ Two minutes, all cats, all animated. Click to watch.</sub>
+  <a href="https://youtu.be/zlDuIpZe6pQ"><img src="brag-output/youtube-thumbnail.jpg" alt="Watch the two minute PingBot video on YouTube, told by the cats" width="70%"></a><br>
+  <sub>▶ <a href="https://youtu.be/zlDuIpZe6pQ">Watch on YouTube</a>: two minutes, all cats, all animated.</sub>
 </p>
 
 <p align="center">
