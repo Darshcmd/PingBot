@@ -38,6 +38,8 @@ export const OWNER_TOOL_SPECS = [
         action: { type: 'string', enum: ['allow', 'remove', 'list', 'pause', 'resume', 'make_owner', 'bypass', 'remove_main_owner', 'restore_main_owner'] },
         who: { type: 'string', description: 'Phone number with country code or saved name (for allow/remove/make_owner)' } }, required: ['action'] } } },
   { type: 'function', function: {
+      name: 'restart_self', description: 'Restart the assistant (owner request), for example to load new code or clear a stuck state. Back in about 30 seconds.', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: {
       name: 'undo_last_change', description: 'Undo the most recent change the assistant made to its own code.', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: {
       name: 'list_waiting', description: 'List items waiting for the owner to approve.', parameters: { type: 'object', properties: {} } } },
@@ -233,6 +235,24 @@ export function readOwnCode(dir, { file, search, from } = {}) {
   if (!file) return names.map(f => `${f} (${lines(f).length} lines)`).join('\n');
   const all = lines(file), a = Math.max(1, Number(from) || 1);
   return `${file}, lines ${a} to ${Math.min(all.length, a + 119)} of ${all.length}:\n` + all.slice(a - 1, a + 119).map(l => l.slice(0, 300)).join('\n').slice(0, 8000);
+}
+
+/** Step 1 of a self change: a short design, written before any code. */
+export function designMessages(dir, instruction) {
+  const list = EDITABLE.map(f => `${f} (${fs.readFileSync(path.join(dir, f), 'utf8').split('\n').length} lines)`).join(', ');
+  return [
+    { role: 'system', content: 'You plan a change to the source of a WhatsApp assistant (Node.js ESM). Files: ' + list + '. ' +
+      'Reply in plain text, at most 8 short lines: what will change, which files, and which test in test.mjs will prove it works. No code. Never use the em dash character.' },
+    { role: 'user', content: `Change requested: ${instruction}` },
+  ];
+}
+
+/** Step 2: the code. A design and the last failure (if any) are passed in so a retry can fix it. */
+export function buildMessages(dir, instruction, design, lastFailure) {
+  const m = devMessages(dir, instruction);
+  m[1].content = `Change requested: ${instruction}\n\nDesign to follow:\n${design}\n\nAlways add or update a test in test.mjs that proves the change.` +
+    (lastFailure ? `\n\nYour previous attempt failed the checks with: ${lastFailure}\nFix that this time.` : '') + m[1].content.slice(m[1].content.indexOf('\n\nCurrent files:'));
+  return m;
 }
 
 export function devMessages(dir, instruction) {

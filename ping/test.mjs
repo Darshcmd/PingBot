@@ -335,3 +335,16 @@ import { EDITABLE as EDITABLE_ALL } from './selfedit.mjs';
 test('full unlock: the safety files are editable', () => {
   assert.ok(EDITABLE_ALL.includes('guard.mjs') && EDITABLE_ALL.includes('selfedit.mjs'));
 });
+
+import { designMessages, buildMessages } from './owner.mjs';
+test('self change: design asks for files and a test, build carries the design and the last failure', () => {
+  const dir = path.dirname(new URL(import.meta.url).pathname);
+  const d = designMessages(dir, 'add a joke command');
+  assert.match(d[0].content, /test\.mjs/); assert.match(d[1].content, /add a joke command/);
+  const b = buildMessages(dir, 'add a joke command', 'PLAN-X', 'FAIL-Y');
+  assert.match(b[1].content, /PLAN-X/); assert.match(b[1].content, /FAIL-Y/); assert.match(b[1].content, /Current files:/);
+  assert.doesNotMatch(buildMessages(dir, 'x', 'p').at(1).content.split('Current files:')[0], /previous attempt/);
+});
+test('restart_self is an owner tool', () => {
+  assert.ok(OWNER_TOOL_SPECS.some(t => t.function.name === 'restart_self'));
+});

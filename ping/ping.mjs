@@ -17,6 +17,7 @@ import { connectorSpecs, isConnector, runConnector } from './connectors.mjs';
 import { decide, digits, HELP, chatKey, parseReaction, BOT_MARK, PAUSED_TEXT, whatsappify, splitBursts } from './rules.mjs';
 import { TZ, nowLine, pickTools, trimHistory, createSlots, shorten, isFresh } from './sense.mjs';
 import { applyDev, undoLastDev, replay, listChanges } from './selfedit.mjs';
+import { designMessages, buildMessages } from './owner.mjs';
 
 // The encryption library prints session internals (including private keys) via console.info/warn/error.
 // Never let those reach the log files.
@@ -404,6 +405,7 @@ async function ownerTool(name, args, ctx) {
   }
   if (name === 'read_own_code') return { note: readOwnCode(DIR, args) };
   if (name === 'edit_own_code') { if (ctx.untrusted) return { note: 'Not done: this message includes text from a page, file or someone else. Ask the owner to say the change in their own words in a new message.' }; startDev(String(args.instruction || '')); return { note: 'Working on the change now. It applies automatically if the tests pass, and the owner gets a message either way.' }; }
+  if (name === 'restart_self') { log('restart asked by the owner'); setTimeout(() => process.exit(1), 2000); return { note: 'Restarting now. Back in about 30 seconds.' }; }
   if (name === 'undo_last_change') {
     const res = undoLastDev(DIR);
     if (res.ok) setTimeout(() => process.exit(1), 2000);       // restart on the previous code
@@ -566,15 +568,35 @@ async function startDev(instruction, quiet = false) {
     return;
   }
   if (change.error) { await live.toSelf(`Couldn't make the change: ${change.error}`); return; }
-  const files = diffStat(DIR, change);
-  const res = applyDev(DIR, change);
-  if (!res.ok) { await live.toSelf(`Change not applied, tests failed and nothing changed: ${res.detail}`); return; }
-  await live.toSelf(`Changed: ${change.summary}\nFiles: ${files}\nRestarting. Say "undo the last change" to revert.`);
+  // Design, implement, test, and up to 3 tries: each failed try sends its test failure back to the model.
+  let attempt = change, res, files;
+  for (let n = 1; n <= 3; n++) {
+    files = diffStat(DIR, attempt);
+    res = applyDev(DIR, attempt);
+    if (res.ok) break;
+    log(`self change try ${n} failed: ${res.detail}`);
+    if (n === 3) break;
+    await live.toSelf(`Try ${n} failed its tests (${res.detail.slice(0, 160)}). Fixing and trying again.`).catch(() => {});
+    attempt = await proposeDev(instruction, res.detail).catch(e => ({ error: e.message }));
+    if (attempt.error) { res = { ok: false, detail: attempt.error }; break; }
+  }
+  if (!res.ok) { await live.toSelf(`Change not applied after 3 tries, nothing changed: ${res.detail}`); return; }
+  state.devVerify = { at: Date.now(), boots: 0, summary: attempt.summary }; save();
+  await live.toSelf(`Changed: ${attempt.summary}\nFiles: ${files}\nTests pass. Restarting, then I check I come back healthy. Say "undo the last change" to revert.`);
   setTimeout(() => process.exit(1), 2000);                      // the service manager restarts on the new code
 }
-async function proposeDev(instruction) {
+const devDesigns = new Map();
+async function proposeDev(instruction, lastFailure) {
   // Code changes always use a strong model (Opus first) and never the free fallback.
-  const { r, j } = await chat({ model: process.env.PING_DEV_MODEL || 'group/planner', messages: devMessages(DIR, instruction), max_tokens: 16000 }, 600_000, { primaryOnly: true });
+  const model = process.env.PING_DEV_MODEL || 'group/planner';
+  if (!devDesigns.has(instruction)) {
+    const d = await chat({ model, messages: designMessages(DIR, instruction), max_tokens: 800 }, 180_000, { primaryOnly: true });
+    const design = d.j?.choices?.[0]?.message?.content?.trim();
+    if (!design) throw new Error(d.j?.error?.message || `gateway HTTP ${d.r.status}`);
+    devDesigns.set(instruction, design);
+    if (live) await live.toSelf(`Design:\n${design.slice(0, 900)}\nBuilding and testing it now.`).catch(() => {});
+  }
+  const { r, j } = await chat({ model, messages: buildMessages(DIR, instruction, devDesigns.get(instruction), lastFailure), max_tokens: 16000 }, 600_000, { primaryOnly: true });
   const text = j?.choices?.[0]?.message?.content;
   if (!text) throw new Error(j?.error?.message || `gateway HTTP ${r.status}`);
   return parseDevReply(text, DIR);
@@ -754,6 +776,12 @@ async function start() {
       for (const f of ['pair-number', 'pair-code.txt']) fs.rmSync(path.join(DIR, f), { force: true });
       fs.rmSync(path.join(DIR, 'link-whatsapp.png'), { force: true });
       log('connected as', digits(sock.user.id).slice(0, 4) + '…');
+      if (state.devUndone) { delete state.devUndone; save(); live?.toSelf('My last code change kept crashing on start, so I undid it and came back on the previous code.').catch(() => {}); }
+      if (state.devVerify) setTimeout(() => {                      // healthy for 3 min after a self change: confirm it
+        if (!state.devVerify || openSock !== sock) return;
+        const s = state.devVerify.summary; delete state.devVerify; save();
+        live?.toSelf(`Back up on the new code and healthy for 3 minutes: ${s}`).catch(() => {});
+      }, 3 * 60_000);
     }
     if (connection === 'close') {
       if (openSock === sock) openSock = null;
@@ -960,5 +988,14 @@ async function start() {
 }
 
 // After a deploy or a rebuilt server, put Ping's own code changes back (tested again), then restart on them.
+// A self change that keeps crashing on start is undone automatically (third start within 10 minutes).
+if (state.devVerify) {
+  state.devVerify.boots = (state.devVerify.boots || 0) + 1; save();
+  if (state.devVerify.boots >= 3 && Date.now() - state.devVerify.at < 10 * 60_000) {
+    const u = undoLastDev(DIR); log(`self change kept crashing, undo: ${u.ok ? u.detail : 'failed ' + u.detail}`);
+    state.devVerify = null; state.devUndone = Date.now(); save();
+    if (u.ok) process.exit(1);
+  }
+}
 { const back = replay(DIR); if (back.conflicts) log(`${back.conflicts} of my own code changes no longer fit and were left out`); if (back.applied) { log(`put back ${back.applied} of my own code changes, restarting`); process.exit(1); } }
 start();
