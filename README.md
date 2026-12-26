@@ -17,6 +17,11 @@
 </p>
 
 <p align="center">
+  <a href="brag-output/brag.mp4"><img src="brag-output/brag.jpg" alt="Watch the 20 second PingBot video, told by the cats" width="70%"></a><br>
+  <sub>▶ 20 seconds, all cats. Click to watch.</sub>
+</p>
+
+<p align="center">
   <img alt="Always on" src="https://img.shields.io/badge/always-on-0f766e?style=flat-square">
   <img alt="Cost" src="https://img.shields.io/badge/cost-%E2%82%B90-d97706?style=flat-square">
   <img alt="One tiny VM" src="https://img.shields.io/badge/runs%20on-one%20tiny%20VM-334155?style=flat-square">
