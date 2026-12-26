@@ -25,7 +25,7 @@ function cat(x,y,s,o={},tm=0){const bl=o.blink!==false&&((tm+ (o.ph||0))%2.6)<.1
   .replace('rotate(0)',`rotate(${tw} 62 160)`)+p('M-52 70 C-66 110 -66 150 -60 186 L-32 186 L-29 170 L29 170 L32 186 L60 186 C66 150 66 110 52 70 Z',0,'none','#fff')+p(legs,9)+head(e,o.m||'w',o.ear||0)+p(L,9)+`<g transform="rotate(${wv} 52 92)">${p(Rw,9)}</g>`+(o.wave?p('M118 30 Q134 16 126 -6 M134 44 Q160 22 148 -8',5,O,'none',`opacity="${.5+.5*Math.sin(tm*12)}"`):''),0,o.op??1)}
 function loaf(x,y,s,tm){const z=(tm*1.2)%1.5;return g(x,y,s,p('M-60 66 C-96 80 -104 128 -84 136 L150 136 C190 130 188 70 130 60 L60 60 Z',9,K,'#fff')+`<g transform="rotate(${Math.sin(tm*4)*8} 150 136)">${p('M150 136 C200 138 214 112 190 104',8)}</g>`+head('shut','w'))}
 const cap=(s,k,y=1000,c=R,z=72)=>t(960,y+(1-E(k))*30,s,c,z,cl(k*1.6));
-const sc=[[0,4],[4,8],[8,12],[12,16.5],[16.5,21],[21,26],[26,31],[31,36],[36,40],[40,44.5],[44.5,49.5],[49.5,54],[54,60]];
+let __t=0;const sc=[];
 const logins=['ChatGPT','Copilot','Groq','Mistral','NVIDIA','OpenRouter','Gemini','Z.ai','SambaNova','Hugging Face'];
 function S1(u){let s='';logins.forEach((n,i)=>{const k=(u-.15*i)/.4,x=560+((i*337)%800),yE=650-Math.floor(i/2)*58-((i%2)*20),y=lerp(-120,yE,BK(k)),w=n.length*20+70;s+=g(x,y,1,box(-w/2,-30,w,60,n,30),(i%2?1:-1)*(4+i%5),cl(k*3))});
  const pile=cl((u-.3)/1.5);s=cat(960,560+pile*0,1.25,{e:u>.8?'wide':'dot',m:u>1.2?'o':'w',ear:u>.8?4:0},u)+s;return s+cap('too many AI logins.',(u-1.7)/.4,960,R,96)}
@@ -86,8 +86,60 @@ function SPause(u){const n=E((u-.3)/1),sky=`rgb(${255-n*215},${255-n*205},${255-
  s+=p('M400 760 L1520 756',8)+loaf(560,620,1,u)+cat(1000,560,1,{e:'shut',blink:false},u)+loaf(1260,620,.9,u);const z=(u*1.2)%1;s+=t(1080,420-z*80,'z',n>.5?'#fff':B,44,(1-z)*n)+t(1120,390-z*80,'Z',n>.5?'#fff':B,60,(1-z)*n);
  s+=g(380,260,1,box(-110,-50,220,100,'',0,K)+`<circle cx="${lerp(-50,50,n)}" cy="0" r="34" fill="${n>.5?G:T}" stroke="#111" stroke-width="6"/>`)+t(380,360,n>.5?'paused':'on',n>.5?'#fff':K,40);
  return s+cap('one command pauses everything. the website stays up.',(u-.8)/.4,1000,n>.5?'#fff':R,56)}
-const F=[S1,S2,STitle,S3,SRoles,S4,SFactory,S5,S6,SHeal,SEdit,SPause,S7];
-window.render=tm=>{let i=sc.findIndex(([a,b])=>tm>=a&&tm<b);if(i<0)i=12;const u=tm-sc[i][0],fo=Math.min(cl(u/.25),i==12?1:cl((sc[i][1]-tm)/.2)),seed=Math.floor(tm*30/4)%7+1;
+function SPool(u){let s=t(960,110,'a free pool, rotated for you.',R,64,cl(u/.3));const N=['Google AI Studio','Groq','NVIDIA','Z.ai','Mistral','OpenRouter','SambaNova','Hugging Face','Novita','SiliconFlow'];
+ s+=`<circle cx="960" cy="560" r="300" fill="none" stroke="#111" stroke-width="7" stroke-dasharray="14 18" transform="rotate(${u*30} 960 560)"/>`;
+ N.forEach((n,i)=>{const a=(i/N.length)*Math.PI*2+u*.5-Math.PI/2,x=960+Math.cos(a)*300,y=560+Math.sin(a)*300,k=BK((u-.2-.08*i)/.3),w=n.length*17+50,top=Math.abs(Math.sin(a)+1)<.25;s+=g(x,y,k,box(-w/2,-28,w,56,n,28,top?T:K,top?'#e8f7f3':'#fff',top?7:5))});
+ return s+cat(960,470,.95,{e:'happy'},u)+cap('around 20 free providers. when one runs out, the next one picks up.',(u-.6)/.4,1010,B,52)}
+function SMap(u){let s=t(960,110,'every request, drawn as it happens.',R,64,cl(u/.3));const A=[['Orchestra',300],['Ping',500],['your tools',700]],Rl=[['coder',300],['chat',500],['planner',700]],C=[['ChatGPT',300],['Copilot',500],['free pool',700]];
+ const col=(L,x,c)=>L.forEach(([n,y],i)=>{s+=g(x,y,BK((u-.2-.1*i)/.3),box(-130,-34,260,68,n,32,c))});
+ for(const [,y1] of A)for(const [,y2] of Rl)s+=p(`M590 ${y1} C 750 ${y1} 750 ${y2} 830 ${y2}`,3,G);for(const [,y1] of Rl)for(const [,y2] of C)s+=p(`M1090 ${y1} C 1250 ${y1} 1250 ${y2} 1330 ${y2}`,3,G);
+ col(A,460,K);col(Rl,960,B);col(C,1460,T);
+ for(let d=0;d<6;d++){const ph=((u*.8+d*.37)%1),a=A[d%3][1],r=Rl[(d*2)%3][1],c=C[(d+1)%3][1];let x,y;if(ph<.5){const k=ph*2;x=lerp(590,830,k);y=lerp(a,r,k*k*(3-2*k))}else{const k=(ph-.5)*2;x=lerp(1090,1330,k);y=lerp(r,c,k*k*(3-2*k))}if(u>.8)s+=`<circle cx="${x}" cy="${y}" r="13" fill="${[O,R,B][d%3]}"/>`}
+ return s+cap('who asked, which role, which account, which model.',(u-.6)/.4,1000,B,52)}
+function SPrivacy(u){let s=t(960,110,'not my business.',R,64,cl(u/.3))+box(760,800,400,120,'',0,K,'#fff');for(let i=0;i<9;i++)s+=p(`M${790+i*40} 920 L${790+i*40} ${940+((u*90+i*13)%40)}`,5,G);s+=t(960,875,'dropped. never stored.',B,32);
+ const F=[['lol ok',600,0],['forwarded x99',1250,.4],['good morning',700,.9],['bro where r u',1150,1.4]];F.forEach(([m,x,at])=>{const k=cl((u-at)/1.2);if(k<=0||k>=1)return;const y=lerp(140,800,k*k),xx=lerp(x,960,k);const w=m.length*17+50;s+=g(xx,y,1-k*.4,box(-w/2,-30,w,60,m,28,'#999','#fff',5),0,1-cl((k-.85)*7))});
+ const k=cl((u-1.6)/1);const w=520;s+=g(lerp(1500,1180,E(k)),lerp(200,400,E(k)),1,box(-w/2,-34,w,68,'/ping capital of peru?',32,K,'#d9fdd3'),0,cl(k*3));
+ s+=cat(lerp(420,760,E((u-1.8)/.6)),470,1.05,{e:u>2.2?'wide':'shut',m:u>2.2?'o':'w',ear:u>2.2?5:0,blink:false},u);if(u>2.6)s+=t(1180,500,'lima. that one is mine.',T,40,cl((u-2.6)*3));
+ return s+cap('anything without /ping is dropped before it is stored or sent.',(u-.6)/.4,1020,R,50)}
+function SRemind(u){let s=t(960,110,'happy birthday, on the dot.',R,64,cl(u/.3));const m=-2+cl((u-1.4)/1.2)*2,ang=m*6;
+ s+=`<circle cx="560" cy="520" r="210" fill="#fff" stroke="#111" stroke-width="9"/>`;for(let i=0;i<12;i++){const a=i/12*Math.PI*2;s+=p(`M${560+Math.sin(a)*180} ${520-Math.cos(a)*180} L${560+Math.sin(a)*195} ${520-Math.cos(a)*195}`,7)}
+ s+=p(`M560 520 L${560+Math.sin(ang*Math.PI/180)*160} ${520-Math.cos(ang*Math.PI/180)*160}`,9,R)+p('M560 520 L560 400',11)+t(560,800,m>=0?'12:00 am':'11:5'+(8+Math.floor(m+2))+' pm',K,48);
+ s+=g(1300,330,BK((u-.3)/.3),box(-280,-60,560,120,'',0,K)+t(0,-8,'send "happy birthday 🎂" at 12am?',K,30)+t(0,36,'y12',T,32));
+ if(u>2.6){const k=E((u-2.6)/.5);s+=g(lerp(1000,1300,k),lerp(560,620,k),1,box(-230,-34,460,68,'happy birthday 🎂',34,K,'#d9fdd3'),0,k)}
+ s+=cat(1560,780,.55,{e:u>2.6?'happy':'dot',wave:u>2.6},u);return s+cap('it drafts the message, waits for your yes, and sends it on time.',(u-.6)/.4,1010,B,50)}
+function SMake(u){let s=t(960,110,'ask, and it makes things.',R,64,cl(u/.3))+cat(960,430,1,{e:'happy',wave:u>.5},u)+box(760,640,400,170,'',0,K,'#fff')+p('M790 640 L1130 640',9);
+ const it=[(k)=>g(lerp(960,420,k),lerp(660,500,k),k,p('M-80 -100 L50 -100 L80 -70 L80 100 L-80 100 Z',7,K,'#fff')+t(0,-30,'PDF',R,48)+p('M-50 20 L50 20 M-50 50 L40 50',5,G)),
+  (k)=>g(lerp(960,1500,k),lerp(660,500,k),k,box(-100,-80,200,160,'',0,K)+`<circle cx="50" cy="-35" r="20" fill="#ffd257" stroke="#111" stroke-width="5"/>`+p('M-90 70 L-30 0 L10 40 L40 10 L90 70',6,K,'#cfe8c9')),
+  (k)=>g(lerp(960,1450,k),lerp(660,800,k),k,box(-200,-60,400,120,'',0,K)+['pizza','momos'].map((n,i)=>box(-180,-46+i*52,40+300*cl((u-3-.2*i)/.5)*(i?.6:1),40,'',0,K,i?O:B,4)+t(-120,-16+i*52,n,K,24)).join(''))];
+ it.forEach((f,i)=>{const k=E((u-.8-.7*i)/.5);if(k>0)s+=f(k)});return s+cap('PDFs, images, polls, pay links. it never pays.',(u-.6)/.4,1030,B,50)}
+function SVoice(u){let s=t(960,110,'talk to it.',R,64,cl(u/.3));s+=g(620,400,BK((u-.2)/.3),box(-300,-60,600,120,'',0,K,'#d9fdd3')+p('M-260 -20 L-260 20 L-225 0 Z',5,K,K)+Array.from({length:22},(_,i)=>{const h=10+Math.abs(Math.sin(u*9+i*1.3))*34*(u<1.8?1:.3);return p(`M${-190+i*20} ${-h/2} L${-190+i*20} ${h/2}`,6,T)}).join(''));
+ const txt='/ping remind me to buy milk at 6';const n=Math.floor(cl((u-1.8)/1.2)*txt.length);if(u>1.6)s+=p('M940 420 Q1040 460 1100 520',6,O)+g(1300,600,1,box(-330,-40,660,80,txt.slice(0,n)+(n<txt.length?'|':''),32));
+ if(u>3.2)s+=g(1300,720,BK((u-3.2)/.3),box(-200,-34,400,68,'done. 6:00 pm 🥛',32,K,'#fff'));return s+cat(560,620,.8,{e:'dot',ear:2},u)+cap('voice notes that start with /ping get transcribed and answered.',(u-.6)/.4,1010,B,50)}
+function SGroups(u){let s=t(960,110,'in groups, it minds its own business.',R,64,cl(u/.3))+p('M1060 170 L1760 166 L1764 960 L1058 964 Z',8,K,'#efe7dc')+p('M1060 170 L1760 166 L1761 250 L1059 252 Z',0,'none',T)+t(1220,225,'college gc',`#fff`,36);
+ const M=[['lol',0,.2],['who has notes',0,.6],['not me',0,1],['@Ping split 1200 between 4',1,1.6],['300 each.',2,2.4]];M.forEach(([m,who,at],i)=>{const k=(u-at)/.3;if(k<0)return;const w=m.length*17+60,x=who==1?1730-w:1090;s+=g(0,(1-E(k))*30,1,box(x,290+i*120,w,76,m,30,who===0?'#999':K,who==1?'#d9fdd3':'#fff',who===0?5:6),0,cl(k*2))});
+ const aw=u>1.65;s+=cat(560,480,1.15,{e:aw?'wide':'shut',m:aw?'o':'w',ear:aw?6:0,blink:false},u);if(!aw){const z=(u*1.5)%1;s+=t(720,340-z*60,'z',B,40,1-z)+t(760,310-z*60,'Z',B,56,1-z)}
+ return s+cap('it only wakes for /ping or an @mention.',(u-.6)/.4,1010,B,54)}
+function SBrowser(u){let s=t(960,100,'one browser. two sets of paws.',R,64,cl(u/.3))+box(360,170,1200,700,'',0,K)+p('M362 240 L1558 238',7)+[['#ff9a8f',400],['#ffd98a',440],['#a8e0a0',480]].map(([c,x])=>`<circle cx="${x}" cy="205" r="12" fill="${c}" stroke="#111" stroke-width="4"/>`).join('')+box(560,185,640,40,'www.very-important-cat-facts',24);
+ s+=box(460,300,500,50,'',0,K,'#eef5ff')+box(460,380,900,30,'',0,K,G,4)+box(460,430,800,30,'',0,K,G,4)+box(460,480,860,30,'',0,K,G,4)+box(1000,300,180,50,'search',28,'#fff',B);
+ const ph=(u*.6)%1,px=lerp(1300,1080,E(ph*2)),py=lerp(700,325,E(ph*2));s+=g(px,py,1,`<circle r="22" fill="#fff" stroke="${O}" stroke-width="7"/>`+t(0,60,'ping',O,28));if(ph>.5)s+=`<circle cx="1090" cy="325" r="${(ph-.5)*120}" fill="none" stroke="${O}" stroke-width="5" opacity="${1-(ph-.5)*2}"/>`;
+ const qx=lerp(700,560,(Math.sin(u*2)+1)/2),qy=lerp(620,560,(Math.cos(u*2)+1)/2);s+=g(qx,qy,1,p('M0 0 L0 40 L10 30 L22 52 L30 48 L18 26 L32 26 Z',5,K,'#fff')+t(20,80,'you',B,28));
+ return s+cap('ping clicks and types in its own browser while you watch from Orchestra.',(u-.6)/.4,990,B,48)}
+function SDevices(u){let s=t(960,100,'my devices, paired one by one.',R,64,cl(u/.3))+box(760,320,400,260,'',0,K,'#222')+p('M700 600 L1220 600 L1180 640 L740 640 Z',7,K,'#fff');const cmd='$ pair 482913';const n=Math.floor(cl((u-.3)/1)*cmd.length);s+=`<text x="790" y="380" font-family="SF Mono,Menlo" font-size="30" fill="#7CFC9A">${cmd.slice(0,n)}</text>`;if(u>1.4)s+=`<text x="790" y="430" font-family="SF Mono,Menlo" font-size="26" fill="#ddd">paired ✓</text>`;
+ const D=[['Windows',360,320],['Linux',360,640],['Android',1560,320],['Mac',1560,640]];D.forEach(([n,x,y],i)=>{const k=BK((u-1.6-.25*i)/.3);if(k<=0)return;const on=u>1.9+.25*i;s+=p(`M${x<960?x+120:x-120} ${y} L${x<960?760:1160} ${y<450?400:500}`,4,G,'none','stroke-dasharray="10 10"')+g(x,y,k,box(-110,-60,220,120,n,30)+`<circle cx="80" cy="-40" r="12" fill="${on?T:G}"/>`)});
+ return s+cap('one command and a code that works once. Mac, Windows, Linux, Android.',(u-.6)/.4,1000,B,48)}
+function SDelete(u){let s=t(960,110,'cleaning up, politely.',R,64,cl(u/.3));const rows=['Rahul','Old group','Mom'];rows.forEach((n,i)=>{let x=500,y=280+i*150,o=1;if(i==1&&u>2.3){const k=E((u-2.3)/.6);x=lerp(500,1500,k);y=lerp(y,720,k);o=1-cl((k-.8)*5)}s+=g(x,y,1,box(0,0,520,110,'',0,K)+`<circle cx="60" cy="55" r="34" fill="${['#ffd3dc','#d9e8ff','#ffe9b8'][i]}" stroke="#111" stroke-width="5"/>`+t(270,68,n,K,36),0,o)});
+ s+=p('M1440 640 L1600 640 L1580 860 L1460 860 Z',8,K,'#fff')+p('M1420 630 L1620 630 M1490 610 L1550 610',8);if(u>.9)s+=g(1300,300,BK((u-.9)/.3),box(-260,-60,520,130,'',0,K)+t(0,-12,'delete chat "Old group"?',K,32)+box(-150,20,120,46,'yes',28,'#fff',u>1.9?T:'#7fb8ad')+box(30,20,120,46,'no',28,R));
+ return s+cat(340,700,.6,{e:'happy'},u)+cap('it deletes WhatsApp chats too, only after you say yes.',(u-.6)/.4,1010,B,50)}
+function SMove(u){let s=t(960,110,'it moved out.',R,64,cl(u/.3))+p('M80 800 L1840 796',8);s+=box(200,640,260,160,'',0,K)+p('M170 800 L490 800',9)+t(330,860,'my laptop',B,32)+box(820,620,170,180,'',0,K)+t(905,860,'old tablet',B,32);
+ const cl1=`M1400 300 C1360 240 1440 200 1490 230 C1520 170 1620 180 1630 240 C1700 230 1720 320 1660 330 L1420 330 C1370 330 1360 300 1400 300 Z`;s+=p(cl1,8,K,'#eef5ff')+t(1540,390,'the cloud',B,32);
+ let cx,cy;if(u<1.6){cx=lerp(330,905,E(u/1.6));cy=560}else if(u<3){cx=lerp(905,1300,E((u-1.6)/1.4));cy=560}else{const k=E((u-3)/1.2);cx=lerp(1300,1540,k);cy=lerp(560,120,k)}
+ s+=cat(cx,cy,.55,{walk:u<3,e:u>4?'happy':'dot'},u)+g(cx,cy+130,1,box(-50,-30,100,60,'aigw',24,K,'#ffe9b8',5));return s+cap('laptop, then an old tablet, now one tiny VM. my laptop can stay shut.',(u-.6)/.4,1000,B,48)}
+function SUsage(u){let s=t(960,110,'how much is left?',R,64,cl(u/.3));const B2=[['ChatGPT plan',.62,B],['Copilot',.8,O],['free pool',.45,T]];B2.forEach(([n,v,c],i)=>{const y=330+i*170,k=E((u-.4-.3*i)/.8);s+=t(560,y+15,n,K,40)+box(760,y-35,800,80,'',0,K)+box(764,y-31,792*v*k,72,'',0,c,c,0)});
+ const st=cl((u-2.2)/.25);return s+g(1400,860,2-E(st),p('M-260 -60 L260 -70 L266 60 L-256 68 Z',9,R)+t(0,25,'out of pocket: ₹0',R,48),-6,st)+cap('a usage page shows what is left this month.',(u-.6)/.4,1010,B,52)}
+const DUR=[4.5,4.5,4.5,5.5,5,5,5.5,5.5,5.5,5.5,5.5,5,5.5,5.5,5.5,5.5,5,5,5,5.5,6.5,5,5,8];
+const F=[S1,S2,STitle,SPool,S3,SRoles,SMap,S4,SPrivacy,SRemind,SMake,SVoice,SGroups,SFactory,SBrowser,SDevices,S6,SDelete,SHeal,SEdit,SMove,SUsage,SPause,S7];
+for(const d of DUR){sc.push([__t,__t+d]);__t+=d}
+window.render=tm=>{let i=sc.findIndex(([a,b])=>tm>=a&&tm<b);if(i<0)i=F.length-1;const u=tm-sc[i][0],fo=Math.min(cl(u/.25),i==F.length-1?1:cl((sc[i][1]-tm)/.2)),seed=Math.floor(tm*30/4)%7+1;
  document.getElementById('v').innerHTML=`<defs><filter id="w" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".018" numOctaves="2" seed="${seed}"/><feDisplacementMap in="SourceGraphic" scale="6"/></filter></defs><rect width="1920" height="1080" fill="#fff"/><g filter="url(#w)" opacity="${fo}">${F[i](u)}</g>`};
 window.ready=document.fonts.ready;
 </script>
