@@ -213,7 +213,7 @@ function pauseFlag(on) {
   try { on ? fs.writeFileSync(f, String(Date.now())) : fs.rmSync(f, { force: true }); } catch {}
 }
 
-const TOOLS_NOTE = `\n\nTools:\n- asked for a file, picture, poll or voice note? call the tool, never say you can't. if you don't see the right tool, call more_tools first. after one runs, reply with one short line or nothing.\n- not every message needs words. for thanks, ok, lol, got it, or when a tool just did the job (deleted, saved, noted, added, checked in), reply ONLY [react:EMOJI] (✅ 👍 😂 ❤️ 🙏). otherwise you may start a reply with [react:EMOJI] when it fits.\n- never send bulk or unsolicited messages.\n- to tag someone in a group, write @Name exactly as they appear (or @~ and the last 4 digits of their number if two share a name).\n- long multi-step work: start_job. fix a mistake in your last message: edit_message.`;
+const TOOLS_NOTE = `\n\nTools:\n- asked for a file, picture, poll or voice note? call the tool, never say you can't. if you don't see the right tool, call more_tools first. after one runs, reply with one short line or nothing.\n- a question or request ALWAYS gets words, even one word like "yes". reply with ONLY [react:EMOJI] just for pure acks (thanks, ok, lol) or right after a delete. you may also start a real reply with [react:EMOJI].\n- never send bulk or unsolicited messages.\n- to tag someone in a group, write @Name exactly as they appear (or @~ and the last 4 digits of their number if two share a name).\n- long multi-step work: start_job. fix a mistake in your last message: edit_message.`;
 const LENGTH_NOTE = `\n\nKeep the whole reply under ${SAFE_MAX} characters.`;
 
 // Audience rules: every chat has an audience, and replies only use what that audience may know.
@@ -347,6 +347,7 @@ async function ask(number, question, attachment, ctx = {}) {
     if (ctx.job?.inbox?.length && !last) {                    // they added something while this was being worked on: fold it in
       messages.push({ role: 'assistant', content: rawAnswer || '(working)' }, { role: 'user', content: `[they added while you were working: ${ctx.job.inbox.splice(0).join(' / ')}]` }); continue;
     }
+    if (!answer && reaction && !files.length && !worked.size && !last && !/^\s*(thanks?|thx|ty|ok(ay)?|k|lol|lmao|haha+|nice|cool|great|done|👍|🙏|❤️)\W*$/i.test(String(question || ''))) { messages.push({ role: 'assistant', content: rawAnswer }, { role: 'user', content: '[they asked something: answer in words, a reaction alone is not enough]' }); continue; }
     if (!answer && !reaction && !files.length && !last && !ctx.edited) { log('empty answer, asking again'); messages.push({ role: 'user', content: '[your reply was empty. answer the message above]' }); continue; }
     const claim = unprovenClaim(answer, worked);
     if (claim && !last && !nagged) { nagged = true; log('reply claimed without doing it:', claim); messages.push({ role: 'assistant', content: rawAnswer }, { role: 'user', content: `[check: you said "${claim}" but no tool did that this turn. either call the tool now, or reply honestly without claiming it]` }); continue; }

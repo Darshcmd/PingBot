@@ -113,3 +113,12 @@ test('publish refuses secrets and pushes clean files', async () => {
   fs.writeFileSync(path.join(d, 'b.mjs'), 'ghp_' + 'Qx7Lm2Np9Rt4Vw8Yz3Bc6Df5Gh');
   assert.equal((await publish(d, ['b.mjs'], 'x', 't', 'x/y', f)).ok, false);
 });
+test('json digest filters rows', async () => {
+  const { jsonDigest } = await import('./web.mjs');
+  const d = jsonDigest('t.json', { tracker: [['Salesforce', 'open'], ['NXP', 'unclear']] }, 'nxp');
+  assert.match(d, /2 rows, 1 match "nxp"/); assert.match(d, /NXP/); assert.doesNotMatch(d, /Salesforce/);
+});
+test('spots pages that need a browser', async () => {
+  const { looksEmpty } = await import('./web.mjs');
+  assert.ok(looksEmpty('Internship tracker Loading…')); assert.ok(!looksEmpty('word '.repeat(200)));
+});
