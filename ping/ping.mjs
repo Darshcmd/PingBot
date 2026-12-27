@@ -3,6 +3,7 @@
 // is dropped there: never logged, stored or sent to an AI.
 import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage, normalizeMessageContent, getAggregateVotesInPollMessage, decryptPollVote, updateMessageWithPollUpdate, getKeyAuthor } from 'baileys';
 import { installV2 } from './v2rt.mjs';
+import { findFfmpeg } from './v2plus.mjs';
 import { buildMentions, readOffice } from './v2.mjs';
 import { makeImage } from './tools.mjs';
 import { transcribe } from './tools.mjs';
@@ -639,8 +640,8 @@ async function readAv(msg, isVideo, mime) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vid-')), f = path.join(dir, 'v.mp4');
   try {
     fs.writeFileSync(f, buf);
-    await run('ffmpeg', ['-loglevel', 'error', '-i', f, '-vf', 'fps=1/3,scale=640:-2', '-frames:v', '3', path.join(dir, 'f%d.jpg')], { timeout: 60000 });
-    await run('ffmpeg', ['-loglevel', 'error', '-i', f, '-vn', '-ac', '1', '-ar', '16000', '-t', '300', path.join(dir, 'a.mp3')], { timeout: 60000 }).catch(() => {});
+    await run(findFfmpeg() || 'ffmpeg', ['-loglevel', 'error', '-i', f, '-vf', 'fps=1/3,scale=640:-2', '-frames:v', '3', path.join(dir, 'f%d.jpg')], { timeout: 60000 });
+    await run(findFfmpeg() || 'ffmpeg', ['-loglevel', 'error', '-i', f, '-vn', '-ac', '1', '-ar', '16000', '-t', '300', path.join(dir, 'a.mp3')], { timeout: 60000 }).catch(() => {});
     const said = fs.existsSync(path.join(dir, 'a.mp3')) ? await transcribe(fs.readFileSync(path.join(dir, 'a.mp3')), 'audio/mpeg').catch(() => '') : '';
     const frames = fs.readdirSync(dir).filter(x => x.endsWith('.jpg')).sort().map(x => 'data:image/jpeg;base64,' + fs.readFileSync(path.join(dir, x)).toString('base64'));
     return { kind: 'images', dataUrls: frames, note: said ? `[video, speech in it: ${said.slice(0, 4000)}]` : '[video, 3 frames attached]' };
@@ -719,6 +720,7 @@ async function start() {
         : f.kind === 'poll' ? { poll: f.poll }
         : f.kind === 'voice' ? { audio: f.buffer, mimetype: f.mimetype, ptt: true }
         : f.kind === 'sticker' ? { sticker: f.buffer }
+        : f.kind === 'video' ? { video: f.buffer, mimetype: f.mimetype || 'video/mp4' }
         : { document: f.buffer, mimetype: f.mimetype, fileName: f.fileName };
       const m = await post(jid, content, quoted ? { quoted } : undefined);
       if (m?.key?.id && f.kind === 'poll') rt.rememberPoll(m, jid, f.poll);
@@ -838,6 +840,11 @@ async function start() {
     }
   });
 
+  // New group members: a welcome line, only where the owner turned it on for that group.
+  sock.ev.on('group-participants.update', ({ id, participants, action }) => {
+    if (action !== 'add' || !rt) return;
+    rt.onJoin(id, (participants || []).map(x => digits(typeof x === 'string' ? x : x?.phoneNumber || x?.id)).filter(Boolean));
+  });
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const msg of messages) {
       try {

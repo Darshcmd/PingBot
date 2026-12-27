@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as p from './v2plus.mjs';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+
+test('calc is exact and refuses code', () => {
+  assert.equal(p.calc('15% of 2400'), 360);
+  assert.equal(p.calc('2^10 + sqrt(16)'), 1028);
+  assert.throws(() => p.calc('process.exit()'));
+  assert.throws(() => p.calc('constructor'));
+});
+test('settle uses the fewest transfers', () => {
+  const r = p.settle([{ payer: 'A', amount: 300, among: ['A', 'B', 'C'] }, { payer: 'B', amount: 60, among: ['A', 'B', 'C'] }]);
+  assert.deepEqual(r.transfers, [{ from: 'C', to: 'A', amount: 120 }, { from: 'B', to: 'A', amount: 60 }]);
+});
+test('countdown and yearly dates', () => {
+  const now = new Date(2026, 11, 28);
+  assert.equal(p.daysUntil('2027-01-01', now), 4);
+  assert.equal(p.daysUntil('12-25', now), 362);
+  assert.equal(p.daysUntil('12-28', now), 0);
+});
+test('habit streak counts back from today or yesterday', () => {
+  assert.equal(p.streak(['2026-12-26', '2026-12-27', '2026-12-28'], '2026-12-28'), 3);
+  assert.equal(p.streak(['2026-12-26', '2026-12-27'], '2026-12-28'), 2);
+  assert.equal(p.streak(['2026-12-25'], '2026-12-28'), 0);
+});
+test('random fun with a fixed seed', () => {
+  const r = () => 0.1;
+  assert.equal(p.randomFun({ kind: 'coin' }, r), 'Heads');
+  assert.equal(p.randomFun({ kind: 'dice', dice: '2d6' }, r), '1 + 1 = 2');
+  assert.match(p.randomFun({ kind: 'teams', options: ['a', 'b', 'c', 'd'], count: 2 }, r), /Team 1: .*\nTeam 2: /);
+  assert.throws(() => p.randomFun({ kind: 'pick', options: [] }));
+});
+test('rss titles and trivia poll', () => {
+  assert.deepEqual(p.rssTitles('<item><title><![CDATA[A &amp; B]]></title></item><item><title>C</title></item>'), ['A & B', 'C']);
+  const q = p.triviaPoll({ question: 'Q%3F', correct_answer: 'Yes', incorrect_answers: ['No', 'Maybe', 'Never'] });
+  assert.equal(q.question, 'Q?'); assert.equal(q.options.length, 4); assert.ok(q.options.includes('Yes'));
+});
+test('meme svg escapes text', () => assert.ok(!p.memeSvg(500, 500, '<script>', 'a&b').includes('<script>')));
+test('away replies once per person per 12 h, 20 a day', () => {
+  const now = Date.now(), aw = { on: true, sent: { 1: now - 3600e3 } };
+  assert.equal(p.awayAllowed(aw, '1', now), false);
+  assert.equal(p.awayAllowed(aw, '2', now), true);
+  assert.equal(p.awayAllowed({ on: true, day: new Date(now).toISOString().slice(0, 10), count: 20 }, '3', now), false);
+  assert.equal(p.awayAllowed({ on: false }, '3', now), false);
+});
+test('no tool name clashes', async () => {
+  const v = await import('./v2.mjs'), names = [...v.V2_TOOL_SPECS, ...v.V2_OWNER_SPECS].map(t => t.function.name);
+  for (const n of p.PLUS_NAMES) assert.ok(!names.includes(n), n);
+});
+test('chat log recent window', async () => {
+  const { ChatLog } = await import('./v2.mjs'), f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cl-')), 'c.db'), l = new ChatLog(f);
+  await l.add('g', 1000, 'A', 'old'); await l.add('g', 5000, 'B', 'new'); await l.add('h', 5000, 'C', 'other');
+  assert.deepEqual((await l.recent('g', 2000)).map(r => r.text), ['new']);
+});

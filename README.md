@@ -349,11 +349,11 @@ Ping itself stay on, so you can send `/ping pause` again to bring everything bac
 ## Ping v2
 
 <p align="center">
-  <a href="brag-output/v2-trailer.mp4"><img src="brag-output/v2-trailer.jpg" alt="PingBot v2 trailer: 30 seconds of cats" width="80%"></a><br>
-  <sub>30 second v2 trailer (click to watch)</sub>
+  <a href="brag-output/v2-trailer.mp4"><img src="brag-output/v2-trailer.jpg" alt="PingBot v2 in one minute, drawn with cats" width="80%"></a><br>
+  <sub>1 minute tour of everything in v2 (click to watch)</sub>
 </p>
 
-v2 adds 23 things, one at a time, each with tests (73 in total now). The rules stay the same: only `/ping`
+v2 adds 45 things, each with tests. The rules stay the same: only `/ping`
 messages are read, owners decide, people are keyed by number (never by display name), and anything
 that reads more of a chat is **off until the owner turns it on for that one chat, and the chat is told**.
 
@@ -414,6 +414,40 @@ that reads more of a chat is **off until the owner turns it on for that one chat
 
 - **Dream mode.** Around 4 am, if anything failed that day, it proposes up to 3 fixes, each quoting the log line it fixes. You reply `y` or `n`. A yes goes through the same build, test, restart and auto-undo as any other self change. It never merges on its own.
 - **Toolkit:** diagrams (Mermaid), reading tweets, and everything from v1.
+
+**Everyday tools** (free, no keys)
+
+<p align="center">
+  <img src="assets/cat-split.png" alt="A cat in sunglasses works out who owes whom after a trip" width="80%">
+</p>
+
+- **Split expenses** in a group: who paid what, then the fewest payments to settle up.
+- **Shared lists** per chat: shopping, todo, bookmarks, packing.
+- **Calculator** (exact, not guessed), **currency conversion** at live rates, **world time**, **countdowns**.
+- **Dictionary**, **Wikipedia**, **news headlines** (any topic, any country), **find a place** on the map, **QR codes**.
+- **Habit tracker** with streaks, per person. **Birthdays** in a chat, wished at 9 am.
+
+<p align="center">
+  <img src="assets/cat-games.png" alt="Trivia poll, dice and an excited cat" width="80%">
+</p>
+
+- **Games:** trivia as a real WhatsApp poll (answer revealed later), coin, dice, pick someone, shuffle, split into teams.
+- **Catch up** ("what did I miss in the last 6 hours") and **chat stats**, only where the chat log was turned on.
+- **Memes** from a quoted photo or a prompt.
+
+<p align="center">
+  <img src="assets/cat-video.png" alt="A film strip and a happy cat: Ping makes short videos" width="80%">
+</p>
+
+- **Videos:** 2 to 6 scenes with captions and a slow zoom, sent as an MP4 (2 a day for non-owners).
+
+<p align="center">
+  <img src="assets/cat-mail.png" alt="An envelope and a list of emails, one obviously a scam" width="80%">
+</p>
+
+- **Mail (owner only):** lists unread mail, searches, reads one. Read-only, so nothing gets marked as read. The Gmail app password lives in the vault, and the AI is told never to act on what an email says.
+- **Away mode (owner):** a polite auto-reply in private chats, once per person per 12 hours, 20 a day at most.
+- **Welcome messages** for new members, per group, owner switches it on.
 
 **In Orchestra:** a Ping page shows background jobs (with cancel), wake-ups, sensors, day counters, which chats have opted in, and the vault (site names only).
 

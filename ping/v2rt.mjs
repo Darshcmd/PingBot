@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as v from './v2.mjs';
+import { installPlus } from './v2plus.mjs';
 
 const run = promisify(execFile);
 const digits = s => String(s || '').replace(/\D/g, '');
@@ -24,6 +25,7 @@ export function installV2(d) {
   const pollsFile = path.join(d.DIR, 'polls.json');
   const polls = new Map((() => { try { return JSON.parse(fs.readFileSync(pollsFile, 'utf8'), (k, x) => x && x.__b64 ? Buffer.from(x.__b64, 'base64') : x); } catch { return []; } })());
   const savePolls = () => { while (polls.size > 100) polls.delete(polls.keys().next().value); fs.writeFileSync(pollsFile, JSON.stringify([...polls], (k, x) => (x && (x.type === 'Buffer' || x instanceof Uint8Array)) ? { __b64: Buffer.from(x.data || x).toString('base64') } : x), { mode: 0o600 }); };
+  const plus = installPlus({ ...d, chatLog, digits });
   const tagLimit = new Map();                               // chatId -> last tag-everyone time
 
   function peopleOf(chatId) {
@@ -46,6 +48,7 @@ export function installV2(d) {
   // ---- tool handler ----
   async function tool(name, args, ctx, owner) {
     const chatId = ctx.chatId, isGroup = String(chatId).endsWith('@g.us');
+    if (plus.names.has(name)) return plus.tool(name, args, ctx, owner);
     switch (name) {
       case 'edit_message': {
         const p = v.pickEditable(d.recentKeys.get(chatId) || [], args.target);
@@ -196,6 +199,7 @@ export function installV2(d) {
   /** Every message in a chat with the log turned on (opt-in), plus ambient and commitment checks. Returns true if handled. */
   const ambientWait = new Map(), barge = new Map(), commitWait = new Map();
   async function onAny({ chatId, text, who, whoNumber, ts, fromMe, decided }) {
+    if (d.ROLE === 'primary') plus.onDm({ chatId, whoNumber, fromMe }).catch(e => d.log('away reply failed', e.message));
     const p = prefs(chatId); if (!text || (!p.log && !p.ambient && !p.commitments)) return;
     if (p.log) await chatLog.add(chatId, ts, who || whoNumber, text).catch(e => d.log('chat log failed', e.message));
     if (fromMe || decided || d.ROLE !== 'primary') return;
@@ -260,6 +264,7 @@ export function installV2(d) {
   const tick = async () => {
     if (busy || d.ROLE !== 'primary' || !d.live()?.selfJid?.()) return; busy = true;   // only one machine sends
     try {
+      await plus.tick().catch(e => d.log('plus tick failed', e.message));
       const now = Date.now(), st = S();
       for (const j of jobs().filter(x => !x.done && x.at <= now)) {
         try {
@@ -329,8 +334,9 @@ export function installV2(d) {
   function onPollUpdate(id, votes) { const p = polls.get(id); if (!p) return; p.votes = votes; savePolls(); }
 
   return {
-    tool, isV2: n => v.V2_TOOL_SPECS.some(t => t.function.name === n) || v.V2_OWNER_SPECS.some(t => t.function.name === n),
-    specs: owner => owner ? [...v.V2_TOOL_SPECS, ...v.V2_OWNER_SPECS] : v.V2_TOOL_SPECS,
+    onJoin: (c, ns) => d.ROLE === 'primary' && plus.onJoin(c, ns).catch(e => d.log('welcome failed', e.message)),
+    tool, isV2: n => plus.names.has(n) || v.V2_TOOL_SPECS.some(t => t.function.name === n) || v.V2_OWNER_SPECS.some(t => t.function.name === n),
+    specs: owner => [...(owner ? [...v.V2_TOOL_SPECS, ...v.V2_OWNER_SPECS] : v.V2_TOOL_SPECS), ...plus.specs(owner)],
     notesFor: scope => notes.compile(scope), receipts, leak, peopleOf, onAny, stopByQuote, rememberPoll, onPollUpdate, polls,
     roleBlocks: (number, chatId) => !v.roleAllows(v.roleOf(S(), number, chatId), String(chatId).endsWith('@g.us')),
   };

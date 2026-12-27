@@ -138,7 +138,7 @@ function SUsage(u){let s=t(960,110,'how much is left?',R,64,cl(u/.3));const B2=[
  const st=cl((u-2.2)/.25);return s+g(1400,860,2-E(st),p('M-260 -60 L260 -70 L266 60 L-256 68 Z',9,R)+t(0,25,'out of pocket: ₹0',R,48),-6,st)+cap('a usage page shows what is left this month.',(u-.6)/.4,1010,B,52)}
 const bub=(x,y,w,s,k,c=K)=>g(x,y,BK(k),p(`M${-w/2} -40 L${w/2} -42 Q${w/2+16} 0 ${w/2} 40 L-${w/2-40} 42 L-${w/2-14} 70 L-${w/2-20} 42 L${-w/2} 40 Q${-w/2-14} 0 ${-w/2} -40 Z`,6,K,'#fff')+t(0,12,s,c,36));
 function VTitle(u){let s='';const w='PingBot';for(let i=0;i<w.length;i++){const k=BK((u-.1-.1*i)/.35);s+=g(560+i*108,480,k,t(0,0,w[i],i<4?R:K,190))}
- const k=BK((u-1.1)/.4);s+=g(1420,430,k*1.1,p('M-120 -90 L120 -96 L126 90 L-124 96 Z',10,R,'#fff')+t(0,50,'v2',R,170),-10);s+=cap('23 new tricks. still $0.',(u-1.8)/.5,760,B,64);return s}
+ const k=BK((u-1.1)/.4);s+=g(1420,430,k*1.1,p('M-120 -90 L120 -96 L126 90 L-124 96 Z',10,R,'#fff')+t(0,50,'v2',R,170),-10);s+=cap('45 new tricks. still $0.',(u-1.8)/.5,760,B,64);return s}
 function VTag(u){let s=t(960,110,'real @mentions. no wrong Darsh.',R,64,cl(u/.3))+cat(960,470,1.3,{e:'wide',m:'o',wave:u>1},u);
  [['@Rahul',360,300],['@Priya',300,520],['@Bob',380,740],['@Aisha',1560,300],['@~4821',1620,520],['@everyone',1530,740]].forEach(([n,x,y],i)=>s+=bub(x,y,280,n,(u-.4-.3*i)/.35,i==5?R:K));return s}
 function VJobs(u){let s=t(960,110,'big job? it goes in the back.',R,64,cl(u/.3));const st=u<1.6?['Job #12 started',K]:u<3?['Job #12, step 7...',O]:['Job #12 done',B];
@@ -153,7 +153,31 @@ function VDream(u){let s=t(960,110,'4 am. it dreams of bug fixes.',R,64,cl(u/.3)
  s+=g(1260,760,BK((u-2)/.4),box(-260,-50,520,100,'y41 to apply, n41 to drop',38,R));s+=cap('tested first. never merges alone.',(u-2.6)/.5,980,B,52);return s}
 function VOut(u){let s=p('M420 700 L1500 696',8)+loaf(620,560,1,u)+cat(960,500,1.1,{wave:true,e:'happy',m:'o'},u)+cat(1300,540,.95,{e:'cool'},u);
  s+=t(960,180,'PingBot v2',R,110,cl(u/.4))+t(960,820,'github.com/Darshcmd/PingBot',B,48,cl((u-.6)/.4))+t(960,900,'/ping if u need me',K,44,cl((u-1)/.4));return s}
-const DUR=[3.5,4.5,4.5,4.5,4.5,4.5,4];const F=[VTitle,VTag,VJobs,VSensor,VVault,VDream,VOut];
+const chip=(x,y,s,k,c=K)=>g(x,y,BK(k),box(-s.length*11-30,-38,s.length*22+60,76,s,34,c));
+function VMore(u){let s=t(960,110,'talks like a person in a group.',R,62,cl(u/.3));
+ [['edits its own typos',520,300],['stickers',1350,300],['poll results',420,470],['reads Word, Excel, slides',1450,470],['reads videos',560,640],['follow-ups fold in',1340,640],['notes with expiry',960,820]].forEach(([n,x,y],i)=>s+=chip(x,y,n,(u-.3-.35*i)/.35,i%3==0?B:K));
+ return s+cat(960,470,.8,{e:'happy'},u)}
+function VSplit(u){let s=t(960,110,'who owes who? the cat did the maths.',R,60,cl(u/.3))+box(220,250,640,520,'',0,K,'#fff')+t(540,330,'Goa trip',K,48);
+ [['Rahul paid 3000',K],['Priya paid 900',K],['Bob paid 0 (classic)',R]].forEach(([l,c],i)=>s+=t(540,430+i*70,l,c,40,cl((u-.4-.4*i)/.3)));
+ s+=g(540,700,BK((u-2)/.4),t(0,0,'Bob pays Rahul 1300',B,44))+cat(1350,500,1.3,{e:'cool'},u);return s}
+function VGames(u){let s=t(960,110,'game night, sorted.',R,64,cl(u/.3))+box(200,240,720,520,'',0,K,'#fff')+t(560,320,'Trivia: capital of Peru?',K,40);
+ ['Lima','Quito','Bogota','Cusco'].forEach((o,i)=>s+=g(560,400+i*90,BK((u-.4-.2*i)/.3),box(-300,-34,600,68,o,34,u>3&&i==0?B:K,u>3&&i==0?'#e6f0ff':'#fff')));
+ const r=Math.floor(u*8)%6+1;s+=g(1220,420,1,`<rect x="-90" y="-90" width="180" height="180" rx="28" fill="#fff" stroke="#111" stroke-width="9"/>`+t(0,30,u<2.5?String(r):'4',K,100),u<2.5?u*200:0)+t(1220,580,'coin, dice, teams',B,40);
+ return s+cat(1600,520,1.1,{e:'wide',m:'o'},u)}
+function VMail(u){let s=t(960,110,'checks your mail. never clicks the links.',R,58,cl(u/.3))+p('M180 330 L760 326 L756 760 L184 764 Z',9,K,'#fff')+draw('M180 330 L470 540 L760 326',E(u/.6),8);
+ [['1. Internship update (unread)',B],['2. Your OTP is... (ignored)',G],['3. You won a prize!!! (sure)',R]].forEach(([l,c],i)=>s+=g(1300,330+i*130,BK((u-.6-.4*i)/.35),box(-420,-46,840,92,l,36,c)));
+ return s+t(470,860,'read-only. nothing marked as read.',B,40,cl((u-2)/.4))+cat(1300,760,.7,{e:'dot',m:'flat'},u)}
+function VVideo(u){let s=t(960,110,'and it makes little videos.',R,62,cl(u/.3))+box(360,220,1000,560,'',0,K,'#222');for(let x=390;x<1340;x+=70)s+=`<rect x="${x-((u*120)%70)+35}" y="232" width="30" height="20" fill="#fff"/><rect x="${x-((u*120)%70)+35}" y="748" width="30" height="20" fill="#fff"/>`;
+ const sc=Math.floor(u/1.2)%3,col=['#ffd98a','#a8e0a0','#ff9a8f'][sc];s+=`<rect x="420" y="280" width="880" height="440" fill="${col}"/>`+g(860,500,1+((u%1.2)/1.2)*.15,head('happy','w'))+`<rect x="420" y="640" width="880" height="80" fill="rgba(0,0,0,.5)"/>`+t(860,694,['scene one','scene two','the end'][sc],'#fff',40);
+ return s+cat(1600,560,.9,{e:'happy',m:'o',wave:true},u)+t(960,880,'scenes + captions + a slow zoom = MP4',B,40)}
+function VTools(u){let s=t(960,100,'plus a pocket full of tools.',R,62,cl(u/.3));
+ ['calculator','currency','world time','countdowns','dictionary','Wikipedia','news','maps','QR codes','lists','streaks','birthdays','memes','catch up','chat stats'].forEach((n,i)=>s+=chip(330+(i%5)*315,300+Math.floor(i/5)*190,n,(u-.2-.18*i)/.3,[K,B,O][i%3]));
+ return s+t(960,900,'all free. no keys.',R,48,cl((u-3)/.4))}
+function VAway(u){let s=t(960,110,'away? it says so. once.',R,62,cl(u/.3))+p('M1060 200 L1760 196 L1764 900 L1058 904 Z',8,K,'#efe7dc');
+ s+=g(1400,330,BK((u-.4)/.3),box(-280,-50,480,100,'u there??',38,K,'#fff'))+g(1420,500,BK((u-1)/.3),box(-260,-50,560,100,"I'm away, back soon",36,B,'#d9fdd3'));
+ s+=g(1400,670,BK((u-2)/.3),box(-280,-50,480,100,'hello???',38,K,'#fff'))+t(1410,820,'(no second reply for 12 h)',R,34,cl((u-2.6)/.3));
+ return s+loaf(520,560,1.3,u)+t(560,820,'+ welcome new members',O,40,cl((u-1.5)/.4))}
+const DUR=[3.5,4,4,4,5,4,4,4.5,4.5,4.5,4,5,4,5];const F=[VTitle,VTag,VMore,VJobs,VTools,VSensor,VVault,VSplit,VGames,VMail,VVideo,VAway,VDream,VOut];
 for(const d of DUR){sc.push([__t,__t+d]);__t+=d}
 window.render=tm=>{let i=sc.findIndex(([a,b])=>tm>=a&&tm<b);if(i<0)i=F.length-1;const u=tm-sc[i][0],fo=Math.min(cl(u/.25),i==F.length-1?1:cl((sc[i][1]-tm)/.2)),seed=Math.floor(tm*30/4)%7+1;
  document.getElementById('v').innerHTML=`<defs><filter id="w" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".018" numOctaves="2" seed="${seed}"/><feDisplacementMap in="SourceGraphic" scale="6"/></filter></defs><rect width="1920" height="1080" fill="#fff"/><g filter="url(#w)" opacity="${fo}">${F[i](u)}</g>`};

@@ -86,6 +86,17 @@ S['dream']=t(800,100,'4 am. the cat dreams of bug fixes.',R,50)+loaf(560,470,1.4
   p('M900 230 C860 150 1000 110 1060 160 C1120 100 1260 130 1250 210 C1340 230 1320 340 1240 340 L960 340 C880 350 860 270 900 230 Z',8,K,'#fff')+\
   t(1080,240,'fix #1: retry the slow API',K,26)+t(1080,290,'fix #2: shorter replies',K,26)+p('M900 360 Q860 400 830 420',5,G,x='stroke-dasharray="4 14"')+\
   box(1000,560,420,90,'y41 to apply, n41 to drop',28,R)+t(800,770,'tested, then asks you. never merges alone.',B,34)
+S['split']=t(800,100,'who owes who? the cat did the maths.',R,48)+box(130,220,520,420,'',0,K,'#fff')+t(390,290,'Goa trip',K,40)+p('M170 320 L610 318',5,G)+\
+  t(390,380,'Rahul paid 3000',K,30)+t(390,430,'Priya paid 900',K,30)+t(390,480,'Bob paid 0 (classic)',R,30)+t(390,590,'Bob pays Rahul 1300',B,32)+\
+  cat(1060,420,1.3,'cool','w','M-52 92 C-84 104 -92 130 -84 150','M52 92 C84 80 100 56 96 26')+box(870,650,380,80,'fewest payments',30,O)
+S['mail']=t(800,100,'checks your mail. never clicks the links.',R,48)+p('M150 300 L650 296 L646 620 L154 624 Z',9,K,'#fff')+p('M150 300 L400 470 L650 296',8)+\
+  box(760,240,640,70,'1. Internship update (unread)',28,B)+box(760,330,640,70,'2. Your OTP is... (ignored)',28,G)+box(760,420,640,70,'3. You won a prize!!! (sure)',28,R)+\
+  cat(1080,640,.8,'dot','flat','M-52 92 C-70 104 -72 122 -60 130','M52 92 C70 104 72 122 60 130')+t(400,700,'read only. nothing marked as read.',B,32)
+S['video']=t(800,100,'makes little videos too',R,52)+box(330,200,940,520,'',0,K,'#222')+''.join(f'<rect x="{x}" y="212" width="30" height="20" fill="#fff"/><rect x="{x}" y="688" width="30" height="20" fill="#fff"/>' for x in range(360,1250,70))+\
+  p('M740 400 L740 540 L860 470 Z',8,K,'#fff')+cat(1420,560,.9,'happy','o','M-52 92 C-90 70 -112 40 -120 6','M52 92 C70 104 72 122 60 130')+t(800,790,'scenes + captions + a slow zoom = MP4',B,34)
+S['games']=t(800,100,'game night, sorted',R,54)+box(120,230,520,340,'',0,K,'#fff')+t(380,300,'Trivia: capital of Peru?',K,30)+''.join(box(160,330+i*56,440,46,s,24) for i,s in enumerate(['Lima','Quito','Bogota','Cusco']))+\
+  '<rect x="760" y="300" width="160" height="160" rx="24" fill="#fff" stroke="#111" stroke-width="8"/>'+''.join(f'<circle cx="{x}" cy="{y}" r="14"/>' for x,y in[(800,340),(880,420),(840,380)])+\
+  cat(1240,420,1.2,'wide','o','M-52 92 C-90 70 -112 40 -120 6','M52 92 C90 70 112 40 120 6')+t(840,540,'coin, dice, teams',B,32)+t(800,770,'answers come later. no spoilers.',O,34)
 out=sys.argv[1]; os.makedirs(out,exist_ok=True); only=sys.argv[2:]
 C='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 def render(n):

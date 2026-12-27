@@ -231,6 +231,7 @@ export class ChatLog {
   }
   async add(chat, ts, who, text) { (await this.open()).prepare('INSERT INTO msgs(chat, ts, who, text) VALUES (?,?,?,?)').run(chat, ts, String(who).slice(0, 60), String(text).slice(0, 2000)); }
   async prune(maxAgeDays = 14, now = Date.now()) { (await this.open()).prepare('DELETE FROM msgs WHERE ts < ?').run(now - maxAgeDays * 86400e3); }
+  async recent(chat, since, limit = 300) { return (await this.open()).prepare('SELECT who, text, ts FROM msgs WHERE chat = ? AND ts >= ? ORDER BY ts DESC LIMIT ?').all(chat, since, limit).reverse(); }
   async forget(chat) { (await this.open()).prepare('DELETE FROM msgs WHERE chat = ?').run(chat); }
   async search(chat, query, before = Date.now(), limit = 20) {
     const db = await this.open(), q = String(query || '').replace(/["*]/g, ' ').trim();
