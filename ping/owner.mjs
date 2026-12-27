@@ -1,5 +1,6 @@
 // Owner-only powers: reminders, scheduled messages, and self-editing. Pure helpers live here;
 // ping.mjs wires them to WhatsApp. Nothing here is ever offered to non-owners.
+import { buildCodeMap } from './codemap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { newId, markDeleted } from './sync-state.mjs';
@@ -50,7 +51,7 @@ export const OWNER_TOOL_SPECS = [
       parameters: { type: 'object', properties: { id: { type: 'number' }, when: { type: 'string', description: 'New exact local date-time' }, text: { type: 'string' } }, required: ['id'] } } },
   { type: 'function', function: { name: 'check_yourself', description: 'Your own live status: WhatsApp connection, recent events and errors, usage today, your code changes.', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: {
-      name: 'read_own_code', description: 'Read your own source code. No file: lists the files. With search: the matching lines.',
+      name: 'read_own_code', description: 'Read your own source code. No file: a map of every file with its functions and tools (line numbers). With search: the matching lines. With file + from: 120 lines.',
       parameters: { type: 'object', properties: { file: { type: 'string' }, search: { type: 'string' }, from: { type: 'number', description: 'First line to show' } } } } },
   { type: 'function', function: {
       name: 'cancel_scheduled', description: 'Cancel a reminder or scheduled message by its number.',
@@ -232,7 +233,7 @@ export function readOwnCode(dir, { file, search, from } = {}) {
     const q = String(search).toLowerCase(), hits = (file ? [file] : names).flatMap(f => lines(f).map((l, i) => [f, i + 1, l]).filter(([, , l]) => l.toLowerCase().includes(q)));
     return hits.slice(0, 30).map(([f, n, l]) => `${f}:${n} ${l.trim().slice(0, 200)}`).join('\n') || 'No matching lines.';
   }
-  if (!file) return names.map(f => `${f} (${lines(f).length} lines)`).join('\n');
+  if (!file) return 'Map of your code (file: what it does, then function/tool:line). Read a file with file + from.\n' + buildCodeMap(dir, names.filter(f => f.endsWith('.mjs')));
   const all = lines(file), a = Math.max(1, Number(from) || 1);
   return `${file}, lines ${a} to ${Math.min(all.length, a + 119)} of ${all.length}:\n` + all.slice(a - 1, a + 119).map(l => l.slice(0, 300)).join('\n').slice(0, 8000);
 }
@@ -241,7 +242,7 @@ export function readOwnCode(dir, { file, search, from } = {}) {
 export function designMessages(dir, instruction) {
   const list = EDITABLE.map(f => `${f} (${fs.readFileSync(path.join(dir, f), 'utf8').split('\n').length} lines)`).join(', ');
   return [
-    { role: 'system', content: 'You plan a change to the source of a WhatsApp assistant (Node.js ESM). Files: ' + list + '. ' +
+    { role: 'system', content: 'You plan a change to the source of a WhatsApp assistant (Node.js ESM): yourself. Files: ' + list + '.\nMap of the code:\n' + buildCodeMap(dir, EDITABLE.filter(f => f.endsWith('.mjs'))) + '\n' +
       'Reply in plain text, at most 8 short lines: what will change, which files, and which test in test.mjs will prove it works. No code. Never use the em dash character.' },
     { role: 'user', content: `Change requested: ${instruction}` },
   ];

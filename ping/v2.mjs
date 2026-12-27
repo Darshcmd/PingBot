@@ -285,7 +285,7 @@ const S = { type: 'string' }, N = { type: 'number' }, B = { type: 'boolean' };
 /** Tools anyone who may use the assistant gets. */
 export const V2_TOOL_SPECS = [
   fn('edit_message', 'Edit one of your own messages in this chat (last 15 minutes), e.g. to fix a mistake. Write the full new text.', { target: { type: 'string', description: '"last" or the #id shown' }, text: S }, ['text']),
-  fn('make_sticker', 'Send a WhatsApp sticker: from a picture prompt, or from the image the user quoted.', { prompt: { type: 'string', description: 'what the sticker shows (leave empty to use the quoted image)' } }),
+  fn('make_sticker', 'Make a WhatsApp sticker (pack "PingBot"): from a picture prompt, a 7TV emote name (e.g. catJAM, many are animated), or the picture/GIF/short video the user replied to (videos and GIFs become animated stickers). Pictures get the background cut out and a white sticker border; add a caption for meme stickers.', { prompt: { type: 'string', description: 'what the sticker shows' }, emote: { type: 'string', description: '7TV emote name' }, caption: { type: 'string', description: 'short text on the sticker' }, emoji: S, cutout: B, outline: B }),
   fn('remind', 'Set a reminder that posts in THIS chat (works for anyone). Use when for one time, cron for repeats.', { when: { type: 'string', description: 'local time like "7:40pm", "tomorrow 9am", "in 20 min"' }, until_days: { type: 'number', description: 'for repeats: stop after this many days' }, cron: { type: 'string', description: '5-part cron in local time, e.g. "0 8 * * 1-5"' }, text: S }, ['text']),
   fn('poll_results', 'See the current votes on the polls you sent in this chat.'),
   fn('note', 'Save, read, search or delete a note for this chat. "always" pins it into every reply (owner only), "index" lists it, "archive" keeps it cold.', { op: { type: 'string', enum: ['save', 'read', 'search', 'delete'] }, name: S, content: S, description: S, mount: { type: 'string', enum: ['always', 'index', 'archive'] }, ttl: { type: 'string', enum: ['6h', '24h', '7d', '30d'] } }, ['op']),
@@ -308,3 +308,12 @@ export const V2_OWNER_SPECS = [
   fn('request_login', 'Make a one-time private link (15 minutes) where the owner types a site login into the vault. The AI never sees the password. Private chat only.', { domain: S }, ['domain']),
   fn('fill_login', 'Type a saved vault login into the shared browser\'s open login page. The AI never sees it.', { domain: S }, ['domain']),
 ];
+
+// Tools whose result needs no words: a ✅ on the request is enough (react_message already reacted itself).
+const QUIET_TOOLS = new Set(['delete_whatsapp_message', 'delete_whatsapp_chat', 'react_message', 'remember_fact', 'forget_fact', 'list', 'cancel_scheduled', 'job_control', 'edit_message']);
+export function quietDone(worked, answer) {
+  if (!worked.size || ![...worked].every(n => QUIET_TOOLS.has(n))) return '';
+  const a = String(answer || '').trim();
+  if (a.length > 80 || /\?|\n|\d+\.\s|:\s*\n/.test(a)) return '';         // a question, a list or real content: keep the words
+  return worked.has('react_message') && worked.size === 1 ? 'none' : '✅';
+}

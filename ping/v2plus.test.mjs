@@ -77,3 +77,39 @@ test('random members uses names, not ids', async () => {
   const r = await P.tool('random', { kind: 'order', options: ['members'] }, { chatId: 'x@g.us' }, false);
   assert.match(r.note, /Rahul/); assert.match(r.note, /~0002/); assert.doesNotMatch(r.note, /ined/);
 });
+test('quiet actions become a reaction', async () => {
+  const { quietDone } = await import('./v2.mjs');
+  assert.equal(quietDone(new Set(['delete_whatsapp_message']), 'Deleted it.'), '✅');
+  assert.equal(quietDone(new Set(['react_message']), 'Reacted!'), 'none');
+  assert.equal(quietDone(new Set(['list']), 'shopping:\n1. milk'), '');
+  assert.equal(quietDone(new Set(['delete_whatsapp_message', 'web_search']), 'ok'), '');
+  assert.equal(quietDone(new Set(), 'hi'), '');
+});
+test('sticker studio: cut-out, border, pack label', async () => {
+  const st = await import('./stickers.mjs'), sharp = (await import('sharp')).default;
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#fafafa"/><circle cx="200" cy="200" r="110" fill="#e33"/></svg>');
+  const w = await st.staticSticker(await sharp(svg).png().toBuffer(), { caption: 'hi' });
+  const m = await sharp(w).metadata(), px = await sharp(w).raw().toBuffer();
+  assert.equal(m.width, 512); assert.equal(px[3], 0);                   // corner is see-through
+  assert.ok(w.length < st.MAX_STATIC); assert.ok(w.includes(Buffer.from('sticker-pack-name')));
+  const anim = await sharp(svg).gif().toBuffer();
+  assert.ok((await st.animatedSticker(anim)).includes(Buffer.from('PingBot')));
+});
+test('code map knows files, functions and tools', async () => {
+  const { buildCodeMap } = await import('./codemap.mjs');
+  const m = buildCodeMap('.', ['v2plus.mjs', 'stickers.mjs']);
+  assert.match(m, /## v2plus\.mjs \(\d+ lines\): everyday tools/); assert.match(m, /tool calculate:\d+/); assert.match(m, /staticSticker\(\):\d+/);
+});
+test('publish refuses secrets and pushes clean files', async () => {
+  const { secretProblem, publish } = await import('./selfpub.mjs');
+  assert.equal(secretProblem('const k = "sk-' + 'Qx7Lm2Np9Rt4Vw8Yz3Bc6Df' + '"'), 'an API key');
+  assert.equal(secretProblem('call 9198' + '12345678'), 'a phone number');
+  assert.equal(secretProblem('x.cloudapp' + '.azure.com'), 'a server address');
+  assert.equal(secretProblem("fetch('http://127.0.0.1:3001') at 1766000000000 for 919000000001"), '');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pub-')); fs.writeFileSync(path.join(d, 'a.mjs'), 'ok');
+  const calls = [], f = async (u, o = {}) => { calls.push(o.method || 'GET'); return { ok: true, json: async () => o.method ? { commit: { html_url: 'https://github.com/x/commit/1' } } : { sha: 'abc' } }; };
+  assert.deepEqual(await publish(d, ['a.mjs'], 'test', 't', 'x/y', f), { ok: true, url: 'https://github.com/x/commit/1' });
+  assert.deepEqual(calls, ['GET', 'PUT']);
+  fs.writeFileSync(path.join(d, 'b.mjs'), 'ghp_' + 'Qx7Lm2Np9Rt4Vw8Yz3Bc6Df5Gh');
+  assert.equal((await publish(d, ['b.mjs'], 'x', 't', 'x/y', f)).ok, false);
+});

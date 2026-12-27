@@ -3,6 +3,8 @@
 // is dropped there: never logged, stored or sent to an AI.
 import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage, normalizeMessageContent, getAggregateVotesInPollMessage, decryptPollVote, updateMessageWithPollUpdate, getKeyAuthor } from 'baileys';
 import { installV2 } from './v2rt.mjs';
+import { quietDone } from './v2.mjs';
+import { publish, ghToken } from './selfpub.mjs';
 import { findFfmpeg } from './v2plus.mjs';
 import { buildMentions, readOffice } from './v2.mjs';
 import { makeImage } from './tools.mjs';
@@ -211,7 +213,7 @@ function pauseFlag(on) {
   try { on ? fs.writeFileSync(f, String(Date.now())) : fs.rmSync(f, { force: true }); } catch {}
 }
 
-const TOOLS_NOTE = `\n\nTools:\n- asked for a file, picture, poll or voice note? call the tool, never say you can't. if you don't see the right tool, call more_tools first. after one runs, reply with one short line or nothing.\n- to react to the user's message, start your reply with [react:EMOJI], alone or before text. only when it fits.\n- never send bulk or unsolicited messages.\n- to tag someone in a group, write @Name exactly as they appear (or @~ and the last 4 digits of their number if two share a name).\n- long multi-step work: start_job. fix a mistake in your last message: edit_message.`;
+const TOOLS_NOTE = `\n\nTools:\n- asked for a file, picture, poll or voice note? call the tool, never say you can't. if you don't see the right tool, call more_tools first. after one runs, reply with one short line or nothing.\n- not every message needs words. for thanks, ok, lol, got it, or when a tool just did the job (deleted, saved, noted, added, checked in), reply ONLY [react:EMOJI] (✅ 👍 😂 ❤️ 🙏). otherwise you may start a reply with [react:EMOJI] when it fits.\n- never send bulk or unsolicited messages.\n- to tag someone in a group, write @Name exactly as they appear (or @~ and the last 4 digits of their number if two share a name).\n- long multi-step work: start_job. fix a mistake in your last message: edit_message.`;
 const LENGTH_NOTE = `\n\nKeep the whole reply under ${SAFE_MAX} characters.`;
 
 // Audience rules: every chat has an audience, and replies only use what that audience may know.
@@ -339,7 +341,9 @@ async function ask(number, question, attachment, ctx = {}) {
       continue;
     }
     const rawAnswer = (msg.content || '').trim().replace(/^\/ping\b\s*/i, ''); // never echo the trigger (loop guard)
-    const { reaction, text: answer } = parseReaction(rawAnswer);
+    let { reaction, text: answer } = parseReaction(rawAnswer);
+    // Quiet actions: when only "done" tools ran and the reply is just a confirmation, a reaction says it.
+    if (last || answer) { const q = quietDone(worked, answer); if (q) { reaction = q === 'none' ? reaction : (reaction || q); answer = ''; } }
     if (ctx.job?.inbox?.length && !last) {                    // they added something while this was being worked on: fold it in
       messages.push({ role: 'assistant', content: rawAnswer || '(working)' }, { role: 'user', content: `[they added while you were working: ${ctx.job.inbox.splice(0).join(' / ')}]` }); continue;
     }
@@ -594,7 +598,7 @@ async function startDev(instruction, quiet = false) {
     if (attempt.error) { res = { ok: false, detail: attempt.error }; break; }
   }
   if (!res.ok) { await live.toSelf(`Change not applied after 3 tries, nothing changed: ${res.detail}`); return; }
-  state.devVerify = { at: Date.now(), boots: 0, summary: attempt.summary }; save();
+  state.devVerify = { at: Date.now(), boots: 0, summary: attempt.summary, files: attempt.files.map(f => f.path) }; save();
   await live.toSelf(`Changed: ${attempt.summary}\nFiles: ${files}\nTests pass. Restarting, then I check I come back healthy. Say "undo the last change" to revert.`);
   setTimeout(() => process.exit(1), 2000);                      // the service manager restarts on the new code
 }
@@ -829,8 +833,11 @@ async function start() {
       if (state.devUndone) { delete state.devUndone; save(); live?.toSelf('My last code change kept crashing on start, so I undid it and came back on the previous code.').catch(() => {}); }
       if (state.devVerify) setTimeout(() => {                      // healthy for 3 min after a self change: confirm it
         if (!state.devVerify || openSock !== sock) return;
-        const s = state.devVerify.summary; delete state.devVerify; save();
+        const { summary: s, files: changed = [] } = state.devVerify; delete state.devVerify; save();
         live?.toSelf(`Back up on the new code and healthy for 3 minutes: ${s}`).catch(() => {});
+        // Healthy and tested: merge it into the public repo too (owner can switch this off: state.autoMerge = false).
+        if (ROLE === 'primary' && state.autoMerge !== false && changed.length) publish(DIR, changed, s, ghToken())
+          .then(r => live?.toSelf(r.ok ? `Merged to GitHub: ${r.url}` : `Kept it here, not on GitHub: ${r.error}`)).catch(e => log('publish failed', e.message));
       }, 3 * 60_000);
     }
     if (connection === 'close') {
@@ -1080,6 +1087,7 @@ async function editMsg(jid, key, text) { const m = await post(jid, { text: scrub
 rt = installV2({ DIR, ROLE, INSTANCE, newId, state: () => state, save, log, events, ask, chat, live: () => live, editMsg, recentKeys, targetLabel, fmt, parseWhen, TZ, STUDIO, startDev,
   deliver: (...a) => sockFns.deliver(...a), setSubject: (...a) => sockFns.setSubject(...a), groupMembers: (...a) => sockFns.groupMembers(...a), makeImage, OWNER_JID: () => safeSelf() || '',
   downloadQuoted: async ctx => ctx.quotedMsg ? downloadMediaMessage(ctx.quotedMsg, 'buffer', {}).catch(() => null) : null,
+  quotedKind: ctx => { const m = ctx.quotedMsg?.message || {}; return m.videoMessage ? (m.videoMessage.gifPlayback ? 'gif' : 'video') : m.stickerMessage ? (m.stickerMessage.isAnimated ? 'animated' : 'sticker') : m.imageMessage ? 'image' : m.documentMessage?.mimetype || ''; },
   nowParts: () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, +x.value || x.value])); return { y: p.year, mo: p.month, d: p.day, h: p.hour, mi: p.minute }; } });
 // Heartbeat for the outside watchdog (cloud-run.sh): written every 30 s, with how long the oldest reply has been busy.
 setInterval(() => { const busy = [...inflight.values()].map(j => j.at || Date.now()); try { fs.writeFileSync(path.join(DIR, 'heartbeat.json'), JSON.stringify({ at: Date.now(), busySince: busy.length ? Math.min(...busy) : 0, connected: !!openSock })); } catch {} }, 30_000).unref();

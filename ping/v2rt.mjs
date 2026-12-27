@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as v from './v2.mjs';
-import { installPlus } from './v2plus.mjs';
+import { installPlus, findFfmpeg } from './v2plus.mjs';
+import * as st from './stickers.mjs';
 
 const run = promisify(execFile);
 const digits = s => String(s || '').replace(/\D/g, '');
@@ -57,13 +58,24 @@ export function installV2(d) {
         ctx.edited = true; return { note: 'Edited. Do not send the same text again.' };
       }
       case 'make_sticker': {
-        let img = null;
-        if (args.prompt) img = (await d.makeImage({ prompt: args.prompt + ', sticker style, plain background' })).buffer;
-        else img = await d.downloadQuoted(ctx);
-        if (!img) return { note: 'Need a prompt, or reply to an image.' };
-        const webp = await v.toSticker(img);
-        return webp ? { file: { kind: 'sticker', buffer: webp, fileName: 'sticker.webp' }, note: 'Sticker sent. Say nothing else, or one tiny line.' }
-          : { file: { kind: 'image', buffer: img, mimetype: 'image/png', fileName: 'sticker.png' }, note: 'Sticker maker is not available here, so it went as a picture.' };
+        // Sticker studio: 7TV emotes, animated from videos/GIFs, cut-out + white outline + caption for pictures, all labelled "PingBot".
+        const o = { cutout: args.cutout !== false, outline: args.outline !== false, caption: String(args.caption || '').slice(0, 40), emojis: args.emoji ? [String(args.emoji).slice(0, 4)] : undefined };
+        try {
+          let webp;
+          if (args.emote) {
+            const hits = await st.search7tv(args.emote); if (!hits.length) return { note: `No 7TV emote called "${args.emote}".` };
+            const e = hits.find(x => x.name.toLowerCase() === String(args.emote).toLowerCase()) || hits[0], img = await st.fetch7tv(e.id, e.animated);
+            webp = e.animated ? await st.animatedSticker(img, o) : await st.staticSticker(img, { ...o, cutout: false });
+          } else if (args.prompt) {
+            webp = await st.staticSticker((await d.makeImage({ prompt: args.prompt + ', die-cut sticker, bold outlines, centered, plain white background' })).buffer, o);
+          } else {
+            const img = await d.downloadQuoted(ctx), kind = d.quotedKind?.(ctx) || '';
+            if (!img) return { note: 'Give a prompt, a 7TV emote name, or reply to a picture, GIF or short video.' };
+            webp = /video|gif/.test(kind) ? await st.animatedSticker(img, { ...o, video: true, ffmpeg: findFfmpeg() })
+              : kind === 'animated' ? await st.animatedSticker(img, o) : await st.staticSticker(img, o);
+          }
+          return { file: { kind: 'sticker', buffer: webp, fileName: 'sticker.webp' }, note: 'Sticker sent. Say nothing else, or one tiny line.' };
+        } catch (e) { return { note: `Sticker failed: ${String(e.message).slice(0, 120)}` }; }
       }
       case 'remind': {
         if (!owner && jobs().filter(j => j.type === 'remind' && j.by === ctx.sender && !j.done).length >= 3) return { note: 'Not set: you already have 3 active reminders. Cancel one first.' };

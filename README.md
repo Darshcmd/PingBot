@@ -364,9 +364,10 @@ that reads more of a chat is **off until the owner turns it on for that one chat
 **Talking like a person in a group**
 - **Real @mentions.** "@Rahul" in a reply actually pings Rahul. If two people share a name it never guesses (it uses the last digits of the number instead). "Tag everyone" works, at most once per 10 minutes.
 - **Edits its own messages** (last 15 minutes) instead of sending a correction underneath.
-- **Stickers**, from a prompt or from a picture you reply to.
+- **Sticker studio**: background cut out, white die-cut border and meme captions for pictures; GIFs and short videos become animated stickers; any 7TV emote by name ("/ping sticker catJAM"). All land in a "PingBot" pack.
 - **Poll results.** Ask "who won the poll?" and it counts the votes (by number, so two "Rahul"s don't overwrite each other).
 - **Reads more:** Word, Excel and PowerPoint files, videos (3 frames plus what is said in them), and files or voice notes you *reply to* with `/ping what does this say`.
+- **Reacts instead of talking** when words aren't needed: a ✅ after deleting or saving something, a 👍 or 😂 for "thanks" and "lol".
 - **Follow-ups fold in.** Send "actually make it tomorrow" while it's still thinking and the answer already includes it.
 
 <p align="center">
@@ -412,6 +413,7 @@ that reads more of a chat is **off until the owner turns it on for that one chat
   <img src="assets/cat-dream.png" alt="A sleeping cat dreams of bug fixes, which wait for your yes" width="80%">
 </p>
 
+- **Knows its own code**: a live map of every file, function and tool, used whenever it plans a change to itself. A change that passes its tests and runs healthy for 3 minutes is merged into this repo automatically (after a scan for keys, phone numbers and server addresses).
 - **Dream mode.** Around 4 am, if anything failed that day, it proposes up to 3 fixes, each quoting the log line it fixes. You reply `y` or `n`. A yes goes through the same build, test, restart and auto-undo as any other self change. It never merges on its own.
 - **Toolkit:** diagrams (Mermaid), reading tweets, and everything from v1.
 
