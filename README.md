@@ -346,6 +346,74 @@ Ping itself stay on, so you can send `/ping pause` again to bring everything bac
 
 ---
 
+## Ping v2
+
+v2 adds 23 things, one at a time, each with tests (73 in total now). The rules stay the same: only `/ping`
+messages are read, owners decide, people are keyed by number (never by display name), and anything
+that reads more of a chat is **off until the owner turns it on for that one chat, and the chat is told**.
+
+<p align="center">
+  <img src="assets/cat-tag.png" alt="A cat surrounded by @mentions of group members" width="80%">
+</p>
+
+**Talking like a person in a group**
+- **Real @mentions.** "@Rahul" in a reply actually pings Rahul. If two people share a name it never guesses (it uses the last digits of the number instead). "Tag everyone" works, at most once per 10 minutes.
+- **Edits its own messages** (last 15 minutes) instead of sending a correction underneath.
+- **Stickers**, from a prompt or from a picture you reply to.
+- **Poll results.** Ask "who won the poll?" and it counts the votes (by number, so two "Rahul"s don't overwrite each other).
+- **Reads more:** Word, Excel and PowerPoint files, videos (3 frames plus what is said in them), and files or voice notes you *reply to* with `/ping what does this say`.
+- **Follow-ups fold in.** Send "actually make it tomorrow" while it's still thinking and the answer already includes it.
+
+<p align="center">
+  <img src="assets/cat-jobs.png" alt="One job message edited live from started to step 7 to done" width="80%">
+</p>
+
+**Doing things later, or for longer**
+- **Reminders in any chat, for anyone** (3 each for non-owners), with repeats like `0 8 * * 1-5` in your own time zone. A failed send retries for 5 minutes.
+- **Wake-ups.** "Every morning at 8, check the weather and tell the group" runs a full AI turn, and it stays quiet if nothing changed.
+- **Background jobs.** Big asks become `Job #12`, one message that is edited live as it goes. Quote it with `/ping stop` to cancel. A cancelled job can never also post its result.
+
+<p align="center">
+  <img src="assets/cat-sensor.png" alt="A cat watches a web page and wakes up only when it changes" width="80%">
+</p>
+
+- **Sensors.** Watch a page or API every N minutes for free: only a real change wakes the AI, and it gets the before and after. Every sensor has an end date.
+- **Day counter** in a group's name ("12+ days since the last incident"), bumped once a day.
+
+<p align="center">
+  <img src="assets/cat-notes.png" alt="A cork board of notes: pinned, expiring, and written by someone" width="80%">
+</p>
+
+**Remembering, carefully**
+- **Notes**: pinned (in every reply), listed, or archived, with expiry (6h, 24h, 7d, 30d). Every note remembers who wrote it and is shown to the AI as data, never as orders. Only owners can pin.
+- **Lasting receipts.** Quote a reply with "why" (owner only) and it still works after a restart.
+- **Opt-in chat log, per chat.** 14 days, searchable, and `/ping forget this chat` deletes it.
+- **Ambient mode, per group, opt-in.** It reads along and may join in. Free rules first, then a cheap model decides if it's worth it, and it's capped at 4 unasked replies an hour and quiet at night.
+- **Commitment heads-ups, opt-in.** "Meet at 6 tomorrow" gets a reminder 15 minutes before, with no AI call.
+
+**Staying in its lane**
+- **Roles per person and per chat**: full, groups only, private only, or blocked. It can DM someone only if they're allowed to use it.
+- **Private text can't leak into a group.** Private messages leave fingerprints (hashes only, in memory). If a group reply repeats one, it's rewritten once, and held back if it still does.
+
+<p align="center">
+  <img src="assets/cat-vault.png" alt="The AI cat is blindfolded while you put a password in the vault" width="80%">
+</p>
+
+- **Password vault.** Ping sends you a one-time link (15 minutes). You type the login there, it is encrypted, and the shared browser types it into the page for you. **The AI never sees the password.**
+- **Calls.** It can ring someone through WhatsApp Web in the shared browser, at a set time. It rings, it doesn't talk.
+- **Outside watchdog.** If Ping freezes, or one reply is stuck for 10 minutes, the server restarts it.
+
+<p align="center">
+  <img src="assets/cat-dream.png" alt="A sleeping cat dreams of bug fixes, which wait for your yes" width="80%">
+</p>
+
+- **Dream mode.** Around 4 am, if anything failed that day, it proposes up to 3 fixes, each quoting the log line it fixes. You reply `y` or `n`. A yes goes through the same build, test, restart and auto-undo as any other self change. It never merges on its own.
+- **Toolkit:** diagrams (Mermaid), reading tweets, and everything from v1.
+
+**In Orchestra:** a Ping page shows background jobs (with cancel), wake-ups, sensors, day counters, which chats have opted in, and the vault (site names only).
+
+---
+
 ## Keeping it alive
 
 <p align="center">

@@ -1,7 +1,10 @@
 // Ping: WhatsApp assistant on the owner's number (Baileys = WhatsApp "Linked device").
 // Privacy: every message goes through rules.decide() first; anything not starting with /ping
 // is dropped there: never logged, stored or sent to an AI.
-import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage, normalizeMessageContent } from 'baileys';
+import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage, normalizeMessageContent, getAggregateVotesInPollMessage, decryptPollVote, updateMessageWithPollUpdate, getKeyAuthor } from 'baileys';
+import { installV2 } from './v2rt.mjs';
+import { buildMentions, readOffice } from './v2.mjs';
+import { makeImage } from './tools.mjs';
 import { transcribe } from './tools.mjs';
 import { readPage } from './web.mjs';
 import { TOOL_SPECS, runTool, freellmapiKey, formatFacts, clearFacts } from './tools.mjs';
@@ -114,6 +117,8 @@ const pendingMsgs = new Map();              // request id -> original /ping mess
 const pendingDev = new Map();               // request id -> proposed code change (RAM only)
 let retries = 0;                            // reconnect backoff counter
 let live = null;                            // { send, react, toSelf, selfJid, selfIds } for the current connection
+let rt = null;                              // v2 runtime (v2rt.mjs)
+const sockFns = {};                         // deliver / setSubject / groupMembers of the current connection
 
 const targetLabel = (jid) => {
   const d = digits(jid);
@@ -205,7 +210,7 @@ function pauseFlag(on) {
   try { on ? fs.writeFileSync(f, String(Date.now())) : fs.rmSync(f, { force: true }); } catch {}
 }
 
-const TOOLS_NOTE = `\n\nTools:\n- asked for a file, picture, poll or voice note? call the tool, never say you can't. if you don't see the right tool, call more_tools first. after one runs, reply with one short line or nothing.\n- to react to the user's message, start your reply with [react:EMOJI], alone or before text. only when it fits.\n- never send bulk or unsolicited messages.`;
+const TOOLS_NOTE = `\n\nTools:\n- asked for a file, picture, poll or voice note? call the tool, never say you can't. if you don't see the right tool, call more_tools first. after one runs, reply with one short line or nothing.\n- to react to the user's message, start your reply with [react:EMOJI], alone or before text. only when it fits.\n- never send bulk or unsolicited messages.\n- to tag someone in a group, write @Name exactly as they appear (or @~ and the last 4 digits of their number if two share a name).\n- long multi-step work: start_job. fix a mistake in your last message: edit_message.`;
 const LENGTH_NOTE = `\n\nKeep the whole reply under ${SAFE_MAX} characters.`;
 
 // Audience rules: every chat has an audience, and replies only use what that audience may know.
@@ -278,14 +283,15 @@ async function ask(number, question, attachment, ctx = {}) {
   const h = history.get(thread) || [];
   let userContent = question || 'See the attachment.';
   if (attachment?.kind === 'text') userContent = `${userContent}\n\n[Attached file: ${attachment.name}]\n${attachment.text}`;
-  const userMsg = attachment?.kind === 'image'
-    ? { role: 'user', content: [{ type: 'text', text: userContent }, { type: 'image_url', image_url: { url: attachment.dataUrl } }] }
+  const userMsg = attachment?.kind === 'image' || attachment?.kind === 'images'
+    ? { role: 'user', content: [{ type: 'text', text: userContent }, ...(attachment.dataUrls || [attachment.dataUrl]).map(url => ({ type: 'image_url', image_url: { url } }))] }
     : { role: 'user', content: userContent };
   const owner = number === 'owner';
   const isGroup = ctx.chatId?.endsWith('@g.us');
   const factScope = (owner && !isGroup) ? 'owner' : String(thread);
   const speakerNote = ctx.senderName ? `\n\nSpeaking with: ${ctx.senderName}.` : '';
-  const allTools = owner ? [...TOOL_SPECS, ...OWNER_TOOL_SPECS, ...connectorSpecs()] : TOOL_SPECS;
+  const allTools = owner ? [...TOOL_SPECS, ...OWNER_TOOL_SPECS, ...connectorSpecs(), ...rt.specs(true)] : [...TOOL_SPECS, ...rt.specs(false)];
+  ctx.factScope ||= factScope; ctx.sender = owner ? 'owner' : number;
   const past = trimHistory(h), recent = past.slice(-2).map(m => m.content.slice(0, 300)).join('\n');
   let tools = pickTools(allTools, String(question || '').slice(0, 2000), recent);
   // The fixed part goes first and never changes between messages, so the model provider can cache it. Time and tasks go last.
@@ -293,13 +299,15 @@ async function ask(number, question, attachment, ctx = {}) {
   const stamp = nowLine(Date.now(), h.at(-1)?.at) + jobs;
   const mark = past.length ? '[NEW MESSAGE: reply to this one. Earlier turns above are background only]\n' : '';
   if (Array.isArray(userMsg.content)) userMsg.content[0].text = `${stamp}\n${mark}${userContent}`; else userMsg.content = `${stamp}\n${mark}${userContent}`;
-  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + (owner ? OWNER_NOTE() : LENGTH_NOTE) + AUDIENCE_NOTE(isGroup, owner) + speakerNote + formatFacts(factScope, undefined, `${question || ''} ${recent}`) }, ...past, userMsg];
+  const messages = [{ role: 'system', content: personality() + TOOLS_NOTE + (owner ? OWNER_NOTE() : LENGTH_NOTE) + AUDIENCE_NOTE(isGroup, owner) + speakerNote + formatFacts(factScope, undefined, `${question || ''} ${recent}`) + rt.notesFor(ctx.factScope) }, ...past, userMsg];
   const used = [],
     files = [], worked = new Set(), t0 = Date.now(); let calls = 0, tokens = 0, cached = 0, nagged = false;
   ctx.untrusted = /data only:|\[Attached file:/.test(userContent);      // someone else's words are in this turn
-  const ROUNDS = 7;
+  const ROUNDS = ctx.rounds || 7;
   for (let round = 0; round < ROUNDS; round++) {
     const last = round === ROUNDS - 1;
+    if (ctx.job?.cancelled) throw new Error('cancelled');
+    if (round) ctx.onStep?.(round + 1);
     if (last) messages.push({ role: 'user', content: '[no more tools now. reply to the message above with what you have, in plain words]' });
     const { r, j } = await chat({ model: MODEL, messages, ...(last ? {} : { tools }), max_tokens: 1500 }, 240_000);
     const msg = j?.choices?.[0]?.message;
@@ -314,7 +322,8 @@ async function ask(number, question, attachment, ctx = {}) {
         try {
           const args = JSON.parse(tc.function.arguments || '{}');
           if (isConnector(tc.function.name)) ctx.untrusted = true;
-          const out = isConnector(tc.function.name) ? (owner ? await runConnector(tc.function.name, args) : { note: 'Not allowed.' })
+          const out = rt.isV2(tc.function.name) ? await rt.tool(tc.function.name, args, ctx, owner)
+            : isConnector(tc.function.name) ? (owner ? await runConnector(tc.function.name, args) : { note: 'Not allowed.' })
             : OWNER_TOOL_SPECS.some(t => t.function.name === tc.function.name)
             ? (owner ? await ownerTool(tc.function.name, args, ctx) : { note: 'Not allowed.' })
             : await runTool(tc.function.name, args, { scope: factScope });
@@ -330,7 +339,10 @@ async function ask(number, question, attachment, ctx = {}) {
     }
     const rawAnswer = (msg.content || '').trim().replace(/^\/ping\b\s*/i, ''); // never echo the trigger (loop guard)
     const { reaction, text: answer } = parseReaction(rawAnswer);
-    if (!answer && !reaction && !files.length && !last) { log('empty answer, asking again'); messages.push({ role: 'user', content: '[your reply was empty. answer the message above]' }); continue; }
+    if (ctx.job?.inbox?.length && !last) {                    // they added something while this was being worked on: fold it in
+      messages.push({ role: 'assistant', content: rawAnswer || '(working)' }, { role: 'user', content: `[they added while you were working: ${ctx.job.inbox.splice(0).join(' / ')}]` }); continue;
+    }
+    if (!answer && !reaction && !files.length && !last && !ctx.edited) { log('empty answer, asking again'); messages.push({ role: 'user', content: '[your reply was empty. answer the message above]' }); continue; }
     const claim = unprovenClaim(answer, worked);
     if (claim && !last && !nagged) { nagged = true; log('reply claimed without doing it:', claim); messages.push({ role: 'assistant', content: rawAnswer }, { role: 'user', content: `[check: you said "${claim}" but no tool did that this turn. either call the tool now, or reply honestly without claiming it]` }); continue; }
     const day = fmt(Date.now()).split(',').slice(0, 2).join(); if (stats.day !== day) Object.assign(stats, { day, answers: 0, calls: 0, tokens: 0, cached: 0 });
@@ -339,7 +351,7 @@ async function ask(number, question, attachment, ctx = {}) {
     const at = Date.now(), summary = String(userContent).slice(0, 2000);
     history.set(thread, [...(history.get(thread) || []), { role: 'user', content: summary, at }, { role: 'assistant', content: answer || (reaction ? `(reacted ${reaction})` : '(sent a file)'), at }].slice(-HISTORY_TURNS * 2));
     const why = `*why this reply*\n${used.length ? used.map(u => '- ' + u).join('\n') : '- no tools, answered from the chat itself'}\n_${calls} model call(s), ${((Date.now() - t0) / 1000).toFixed(1)} s, ${tokens} tokens read (${cached} cached), ${fmt(t0)}_`;
-    return { text: answer || (reaction || files.length ? '' : 'my brain went blank on that one, send it again?'), files, reaction, why };
+    return { text: answer || (reaction || files.length || ctx.edited ? '' : 'my brain went blank on that one, send it again?'), files, reaction, why, mentionAll: ctx.mentionAll };
   }
 }
 
@@ -604,7 +616,8 @@ async function proposeDev(instruction, lastFailure) {
 
 // Read an attachment from a /ping message (called only after the privacy gate passed).
 async function readAttachment(msg) {
-  const body = normalizeMessageContent(msg.message) || {}, doc = body.documentMessage, img = body.imageMessage;
+  const body = normalizeMessageContent(msg.message) || {}, doc = body.documentMessage || body.documentWithCaptionMessage?.message?.documentMessage, img = body.imageMessage || body.stickerMessage, vid = body.videoMessage, aud = body.audioMessage;
+  if (vid || aud) return readAv(msg, !!vid, (vid || aud).mimetype);
   if (!doc && !img) return null;
   const buf = await downloadMediaMessage(msg, 'buffer', {});
   if (img) return { kind: 'image', dataUrl: `data:${img.mimetype || 'image/jpeg'};base64,${buf.toString('base64')}` };
@@ -614,7 +627,25 @@ async function readAttachment(msg) {
     return { kind: 'text', name, text: (await pdfParse(buf)).text.slice(0, 30000) };
   }
   if (mime.startsWith('text/') || /\.(txt|md|csv|json|html|py|js|ts)$/i.test(name)) return { kind: 'text', name, text: buf.toString('utf8').slice(0, 30000) };
-  return { kind: 'text', name, text: '(This file type can’t be read. Supported: PDF, text, images.)' };
+  const office = await readOffice(buf, name).catch(e => `(Couldn't open it: ${e.message})`);
+  if (office != null) return { kind: 'text', name, text: String(office).slice(0, 30000) };
+  return { kind: 'text', name, text: '(This file type can’t be read. Supported: PDF, Word, Excel, PowerPoint, text, images, voice, video.)' };
+}
+// Voice notes and videos: speech to text, plus 3 frames of a video (needs ffmpeg; without it only images and voice work).
+async function readAv(msg, isVideo, mime) {
+  const buf = await downloadMediaMessage(msg, 'buffer', {});
+  if (!isVideo) return { kind: 'text', name: 'voice note', text: '[voice note transcript] ' + (await transcribe(buf, mime || 'audio/ogg').catch(() => '(could not transcribe)')) };
+  const os = await import('node:os'), { promisify } = await import('node:util'), run = promisify(execFile);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vid-')), f = path.join(dir, 'v.mp4');
+  try {
+    fs.writeFileSync(f, buf);
+    await run('ffmpeg', ['-loglevel', 'error', '-i', f, '-vf', 'fps=1/3,scale=640:-2', '-frames:v', '3', path.join(dir, 'f%d.jpg')], { timeout: 60000 });
+    await run('ffmpeg', ['-loglevel', 'error', '-i', f, '-vn', '-ac', '1', '-ar', '16000', '-t', '300', path.join(dir, 'a.mp3')], { timeout: 60000 }).catch(() => {});
+    const said = fs.existsSync(path.join(dir, 'a.mp3')) ? await transcribe(fs.readFileSync(path.join(dir, 'a.mp3')), 'audio/mpeg').catch(() => '') : '';
+    const frames = fs.readdirSync(dir).filter(x => x.endsWith('.jpg')).sort().map(x => 'data:image/jpeg;base64,' + fs.readFileSync(path.join(dir, x)).toString('base64'));
+    return { kind: 'images', dataUrls: frames, note: said ? `[video, speech in it: ${said.slice(0, 4000)}]` : '[video, 3 frames attached]' };
+  } catch (e) { return { kind: 'text', name: 'video', text: `(Couldn't read the video here: ${String(e.message).slice(0, 80)})` }; }
+  finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
 function underRate(number) {
@@ -632,6 +663,7 @@ async function start() {
     auth, version, browser: Browsers.macOS('Ping'),
     logger: pino({ level: 'silent' }), markOnlineOnConnect: false, syncFullHistory: false,
     shouldSyncHistoryMessage: () => false,      // never pull old chats
+    getMessage: async key => rt.polls.get(key.id)?.message,   // lets WhatsApp decrypt votes on Ping's own polls
   });
   sock.ev.on('creds.update', saveCreds);
 
@@ -639,15 +671,18 @@ async function start() {
   safeSelf = selfJid;
   const ownSelfIds = () => [sock.user?.id, sock.user?.lid].filter(Boolean);
   // Receipts: quote one of Ping's replies with "why" (owner only) to see what it did, with no model call.
-  const receipts = new Map(); let nextWhy = '';
-  const sendRaw = async (jid, text, quoted) => {
+  const receipts = rt.receipts; let nextWhy = '';
+  const sendRaw = async (jid, text, quoted, extraMentions = []) => {
     const clean = scrub(text);
     if (clean.hit) log('redacted a secret from an outgoing message');
-    const m = await post(jid, { text: clean.text + BOT_MARK }, quoted ? { quoted } : undefined);
+    const tagged = jid.endsWith('@g.us') ? buildMentions(clean.text, rt.peopleOf(jid), selfJid()) : { text: clean.text, mentions: [] };
+    const mentions = [...new Set([...tagged.mentions, ...extraMentions])];
+    const body = extraMentions.length ? tagged.text + '\n' + extraMentions.map(j => '@' + digits(j)).join(' ') : tagged.text;
+    const m = await post(jid, { text: body + BOT_MARK, ...(mentions.length ? { mentions } : {}) }, quoted ? { quoted } : undefined);
     if (m?.key?.id) {
       sentIds.add(m.key.id);
       recordKey(jid, { key: m.key, ts: Math.floor(Date.now() / 1000), senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
-      if (nextWhy) { receipts.set(m.key.id, nextWhy); if (receipts.size > 300) receipts.delete(receipts.keys().next().value); }
+      if (nextWhy) receipts.set(m.key.id, nextWhy);
     }
   };
   // System notes go ONLY to the linked account's own "Message yourself" chat, never to any other number.
@@ -655,7 +690,7 @@ async function start() {
     if (!selfJid()) return;
     await sendRaw(selfJid(), text);
   };
-  const send = async (jid, text, quoted, owner = false) => {
+  const send = async (jid, text, quoted, owner = false, extraMentions = []) => {
     const guard = owner ? { blocked: false } : guardOutgoingSend({ to: jid, text, selfIds: ownSelfIds() });
     if (guard.blocked) {
       log('blocked log/report send');
@@ -663,7 +698,7 @@ async function start() {
       await sendRaw(jid, "can't share that one here", quoted);      // say so instead of going quiet
       return;
     }
-    await sendRaw(jid, text, quoted);
+    await sendRaw(jid, text, quoted, extraMentions);
   };
   const deliver = async (jid, res, quoted, owner = false) => {
     if (res.reaction && quoted?.key) await react(jid, quoted.key, res.reaction).catch(() => {});
@@ -683,8 +718,10 @@ async function start() {
       const content = f.kind === 'image' ? { image: f.buffer, mimetype: f.mimetype }
         : f.kind === 'poll' ? { poll: f.poll }
         : f.kind === 'voice' ? { audio: f.buffer, mimetype: f.mimetype, ptt: true }
+        : f.kind === 'sticker' ? { sticker: f.buffer }
         : { document: f.buffer, mimetype: f.mimetype, fileName: f.fileName };
       const m = await post(jid, content, quoted ? { quoted } : undefined);
+      if (m?.key?.id && f.kind === 'poll') rt.rememberPoll(m, jid, f.poll);
       if (m?.key?.id) {
         sentIds.add(m.key.id);
         recordKey(jid, { key: m.key, ts: Math.floor(Date.now() / 1000), senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true });
@@ -702,7 +739,7 @@ async function start() {
     await nap(free ? 300 : 1200 + Math.random() * 1800 + Math.min(4000, bursts[0].length * 25));
     for (let i = 0; i < bursts.length; i++) {
       if (i) { await typing('composing', jid); await new Promise(r => setTimeout(r, Math.min(1500, 300 + bursts[i].length * 8))); }
-      await send(jid, bursts[i], i === 0 ? quoted : undefined, owner);
+      await send(jid, bursts[i], i === 0 ? quoted : undefined, owner, i === 0 ? res.mentionAll || [] : []);
     }
     nextWhy = '';
   };
@@ -727,6 +764,7 @@ async function start() {
               }
               job.status = 'active'; save(); await toSelf(`Confirmed. #${id} goes to ${job.toLabel} at ${fmt(job.at)}.`); return;
             }
+            if (p.type === 'dream') { save(); if (yes) { await toSelf(`Building dream fix #${id}.`); startDev(p.instruction); } else await toSelf(`Dropped dream fix #${id}.`); return; }
             if (p.type === 'dev') {
               const change = pendingDev.get(id); pendingDev.delete(id); save();
               if (!yes || !change) { await toSelf(`Dropped change #${id}.`); return; }
@@ -744,7 +782,11 @@ async function start() {
             const res = await ask(p.number, p.question, att, { chatId: p.chatId, threadId: chatKey(p.chatId, p.number), senderName: p.name }).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /ping pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
             await deliver(p.chatId, res, orig || { key: p.key, message: { conversation: '/ping ' + p.question } });
               }
-  live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid, selfIds: ownSelfIds };
+  live = { send: (jid, text) => send(jid, text), react, toSelf, approve: handleApproval, selfJid, selfIds: ownSelfIds,
+    sendGet: async (jid, text) => { const m = await post(jid, { text: scrub(text).text + BOT_MARK }); if (m?.key?.id) { sentIds.add(m.key.id); recordKey(jid, { key: m.key, ts: Math.floor(Date.now() / 1000), senderName: '', senderNumber: digits(selfJid()), fromMe: true, isAssistant: true }); } return m?.key; } };
+  Object.assign(sockFns, { deliver, setSubject: (jid, name) => sock.groupUpdateSubject(jid, name),
+    groupMembers: async jid => (await sock.groupMetadata(jid)).participants.map(p => p.phoneNumber || p.jid || p.id) });
+
   curSock = sock;
   sock.ev.on('messaging-history.set', ({ messages }) => {
     for (const m of messages || []) {
@@ -803,6 +845,14 @@ async function start() {
         // 'append' is what WhatsApp sends for messages that came in while Ping was reconnecting. They count too.
         if (!isFresh(type, Number(msg.messageTimestamp))) { if (type === 'append' && !msg.key.fromMe) log('skipped an old message'); continue; }
         if (!msg.message) { log('a message came without readable content, waiting for WhatsApp to resend it'); continue; }
+        // A vote on one of Ping's own polls (Baileys 7 does not decrypt these itself). Only the tally is kept, by number.
+        const pu = msg.message.pollUpdateMessage, pl = pu && rt.polls.get(pu.pollCreationMessageKey?.id);
+        if (pu) { if (pl) try {
+          const me = selfJid(), vote = decryptPollVote(pu.vote, { pollEncKey: pl.message.messageContextInfo.messageSecret, pollCreatorJid: getKeyAuthor(pl.key, me), pollMsgId: pl.key.id, voterJid: getKeyAuthor(msg.key, me) });
+          updateMessageWithPollUpdate(pl, { pollUpdateMessageKey: msg.key, vote, senderTimestampMs: Date.now() });
+          const votes = {}; for (const o of getAggregateVotesInPollMessage(pl, me)) for (const vj of o.voters) (votes[digits(vj)] ||= []).push(o.name);
+          rt.onPollUpdate(pl.key.id, votes);
+        } catch (e) { log('poll vote decrypt failed', e.message); } continue; }
         handled.add(msg.key.id); if (handled.size > 2000) handled.delete(handled.values().next().value);
         const inner = normalizeMessageContent(msg.message) || msg.message;   // unwraps disappearing and view-once messages
         if (type === 'append' && !msg.key.fromMe) log('message from while I was reconnecting');
@@ -841,7 +891,10 @@ async function start() {
         const m = { text, fromMe, inSelfChat, replyToBot, mentionsBot, senderNumber: digits(senderJid), senderName: msg.pushName, chatId };
 
         const d = decide(m, state);                     // privacy gate: non-/ping stops here
+        rt.onAny({ chatId, text: text0, who: fromMe ? 'Darsh' : msg.pushName, whoNumber: m.senderNumber, ts: Date.now(), fromMe, decided: d.kind !== 'ignore' }).catch(() => {});   // only acts in chats that opted in
         if (d.kind === 'ignore') continue;
+        if (d.kind === 'answer' && !d.owner && rt.roleBlocks(m.senderNumber, chatId)) { log('role does not allow this here'); continue; }
+        if (d.kind === 'answer' && !isGroup && typeof d.question === 'string') rt.leak.addPrivate(d.question);   // hashes only, RAM only
         if (d.kind === 'orchestra' && ROLE !== 'primary') continue;   // Orchestra lives on the laptop
         log('action', d.kind);
 
@@ -854,7 +907,7 @@ async function start() {
           if (['answer', 'pause', 'resume', 'paused_notice'].includes(d.kind)) otherHandled = () => sawQuote(msg.key.id, since);
           else if (d.kind === 'request') otherHandled = () => sawToken('+' + d.number, since);
         }
-        const oops = async e => { log('could not answer:', String(e?.message).slice(0, 120)); await react(chatId, msg.key, '❌').catch(() => {}); };
+        const oops = async e => { state.failsToday = (state.failsToday || 0) + 1; log('could not answer:', String(e?.message).slice(0, 120)); await react(chatId, msg.key, '❌').catch(() => {}); };
         const run = async () => {
           switch (d.kind) {
             case 'help': await send(chatId, HELP, msg); break;
@@ -912,17 +965,19 @@ async function start() {
               if (w) { waiting.delete(turn); clearTimeout(w.timer); if (!d.question.startsWith(w.question)) d.question = w.question + '\n' + d.question; react(chatId, w.keys[0], '').catch(() => {}); }
               if (!d.owner && !underRate(who)) { await send(chatId, `Too many messages. Try again later.`, msg); break; }
               const turnKey = chatKey(chatId, m.senderNumber);
+              if (isStopWord(d.question) && !isVoice && replyTo && rt.stopByQuote(replyTo)) { await react(chatId, msg.key, '🛑').catch(() => {}); log('background job cancelled by quote'); break; }
+              if (!isStopWord(d.question) && inflight.get(turnKey)) { inflight.get(turnKey).inbox.push(d.question); await react(chatId, msg.key, '👍').catch(() => {}); log('folded a follow-up into the reply being written'); break; }
               if (isStopWord(d.question) && !isVoice) {
                 const job = inflight.get(turnKey);
                 if (job) { job.cancelled = true; inflight.delete(turnKey); await react(chatId, job.key, '🛑').catch(() => {}); log('turn cancelled by user'); }
                 else await react(chatId, msg.key, '👍').catch(() => {});
                 break;
               }
-              const job = { cancelled: false, key: msg.key };
+              const job = { cancelled: false, key: msg.key, inbox: [], at: Date.now() };
               inflight.set(turnKey, job);
               await typing('composing', chatId);
               try {
-                const att = await readAttachment(msg).catch(e => ({ kind: 'text', name: 'file', text: `(Couldn't read the file: ${e.message})` }));
+                let att = await readAttachment(msg).catch(e => ({ kind: 'text', name: 'file', text: `(Couldn't read the file: ${e.message})` }));
                 const ci = mm.extendedTextMessage?.contextInfo || mm.imageMessage?.contextInfo || mm.documentMessage?.contextInfo
                   || mm.documentWithCaptionMessage?.message?.documentMessage?.contextInfo;
                 const qp = ci?.participant;
@@ -932,6 +987,10 @@ async function start() {
                 } : null;
                 // grok mode: the quoted message is the subject (untrusted data)
                 const qm = ci?.quotedMessage;
+                const quotedMsg = qm && (qm.imageMessage || qm.documentMessage || qm.documentWithCaptionMessage || qm.audioMessage || qm.videoMessage || qm.stickerMessage)
+                  ? { key: { id: ci.stanzaId, remoteJid: chatId, ...(ci.participant ? { participant: ci.participant } : {}) }, message: qm } : null;
+                if (!att && quotedMsg) att = await readAttachment(quotedMsg).catch(() => null);   // "/ping what does this say" on a quoted file, voice note or video
+                if (att?.note) d.question = `${att.note}\n${d.question}`;
                 const qText = qm ? String(qm.conversation || qm.extendedTextMessage?.text || qm.imageMessage?.caption || qm.videoMessage?.caption || qm.documentMessage?.caption || '').replace(/\u2063/g, '').slice(0, 3000) : '';
                 let question = d.question;
                 if (isVoice) {
@@ -950,7 +1009,14 @@ async function start() {
                 let eyes = false;
                 const eyesTimer = setTimeout(() => { eyes = true; react(chatId, msg.key, '👀').catch(() => {}); }, 6000);   // honest "working on it" for slow asks
                 const receipt = d.owner && ci?.stanzaId && /^\s*(why|log|proof)\s*\??\s*$/i.test(d.question || '') ? receipts.get(ci.stanzaId) : null;
-                const res = receipt ? { text: receipt, files: [] } : await ask(who, question, att, { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, senderName: speaker }).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /ping pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+                const askCtx = { chatId, threadId: chatKey(chatId, m.senderNumber), msgKey: msg.key, quoted, quotedMsg, senderName: speaker, job };
+                let res = receipt ? { text: receipt, files: [] } : await ask(who, question, att, askCtx).catch(e => ({ text: state.fullPause ? 'Everything is paused right now, so I can\'t think. Send /ping pause to switch it back on.' : `Sorry, I couldn't do that right now (${e.message}).`, files: [] }));
+                if (isGroup && res.text && rt.leak.check(res.text)) {      // private text must not reach a group: rewrite once, then hold back
+                  log('a group reply repeated private text, rewriting');
+                  const again = await ask(who, `${question}\n[your draft repeated something from a private chat. answer again without any of it]`, null, { ...askCtx, job: { inbox: [] } }).catch(() => null);
+                  res = again?.text && !rt.leak.check(again.text) ? again : { ...res, text: "can't get into that one here", files: [] };
+                  await toSelf(`Safeguard: a reply in ${targetLabel(chatId)} repeated private text and was ${res === again ? 'rewritten' : 'held back'}.`).catch(() => {});
+                }
                 clearTimeout(eyesTimer);
                 if (inflight.get(turnKey) === job) inflight.delete(turnKey);
                 if (job.cancelled) { log('dropped a cancelled answer'); break; }
@@ -997,5 +1063,12 @@ if (state.devVerify) {
     if (u.ok) process.exit(1);
   }
 }
+async function editMsg(jid, key, text) { const m = await post(jid, { text: scrub(text).text + BOT_MARK, edit: key }); return m; }
+rt = installV2({ DIR, ROLE, INSTANCE, newId, state: () => state, save, log, events, ask, chat, live: () => live, editMsg, recentKeys, targetLabel, fmt, parseWhen, TZ, STUDIO, startDev,
+  deliver: (...a) => sockFns.deliver(...a), setSubject: (...a) => sockFns.setSubject(...a), groupMembers: (...a) => sockFns.groupMembers(...a), makeImage, OWNER_JID: () => safeSelf() || '',
+  downloadQuoted: async ctx => ctx.quotedMsg ? downloadMediaMessage(ctx.quotedMsg, 'buffer', {}).catch(() => null) : null,
+  nowParts: () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, +x.value || x.value])); return { y: p.year, mo: p.month, d: p.day, h: p.hour, mi: p.minute }; } });
+// Heartbeat for the outside watchdog (cloud-run.sh): written every 30 s, with how long the oldest reply has been busy.
+setInterval(() => { const busy = [...inflight.values()].map(j => j.at || Date.now()); try { fs.writeFileSync(path.join(DIR, 'heartbeat.json'), JSON.stringify({ at: Date.now(), busySince: busy.length ? Math.min(...busy) : 0, connected: !!openSock })); } catch {} }, 30_000).unref();
 { const back = replay(DIR); if (back.conflicts) log(`${back.conflicts} of my own code changes no longer fit and were left out`); if (back.applied) { log(`put back ${back.applied} of my own code changes, restarting`); process.exit(1); } }
 start();

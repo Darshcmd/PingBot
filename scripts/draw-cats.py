@@ -65,6 +65,27 @@ S['devices']=t(800,95,'one cat, every screen you own',R,52)+cat(800,330,1.4,'coo
   box(1170,170,270,170)+t(1305,250,'linux',K,36)+t(1305,300,'>_',B,34)+p('M1290 340 L1280 384 L1334 384 L1324 340',7)+p('M1210 400 L1330 398 Q1346 400 1346 416 L1344 610 Q1342 626 1328 626 L1212 626 Q1196 624 1196 610 L1196 416 Q1196 402 1210 400 Z',8,K,'#fff')+t(1271,525,'android',K,28)+\
   ''.join(p(f'M{a} {b} Q{(a+c)//2} {(b+d)//2-30} {c} {d}',5,O,x='stroke-dasharray="4 18"') for a,b,c,d in[(590,350,445,260),(600,400,420,470),(1010,350,1155,260),(1000,400,1180,490)])+\
   box(690,660,220,84)+'<rect x="712" y="682" width="76" height="40" rx="20" fill="#fff" stroke="#111" stroke-width="6"/><circle cx="733" cy="702" r="13"/>'+t(845,713,'off',R,36)+t(800,792,'the switch lives on the device, not in the cloud',B,34)
+S['tag']=t(800,100,'@everyone. politely.',R,54)+cat(800,380,1.3,'wide','o','M-52 92 C-90 70 -112 40 -120 6','M52 92 C90 70 112 40 120 6')+\
+  ''.join(bub(x,y,w,s,K,K,32) for x,y,w,s in[(110,210,230,'@Rahul'),(90,380,230,'@Priya'),(150,550,210,'@Bob'),(1240,210,250,'@~4821'),(1270,380,220,'@Aisha'),(1230,550,260,'@everyone')])+\
+  t(800,730,'real tags, real pings. never the wrong Darsh.',B,36)
+S['jobs']=t(800,100,'big job? it goes in the back.',R,52)+box(130,250,520,90,'Job #12 started',34)+box(130,380,520,90,'Job #12, step 7 of ...',34,O)+box(130,510,520,90,'Job #12 done',34,B)+\
+  arrow(390,340,390,378,O)+arrow(390,470,390,508,O)+cat(1060,400,1.3,'side','flat','M-52 92 C-84 104 -92 130 -84 150','M52 92 C84 104 96 126 100 150')+\
+  box(880,640,360,80,'/ping stop = cancel',30,R)+t(390,690,'one message, edited live',B,34)+t(1060,250,'working on it',B,34)
+S['sensor']=t(800,100,'watches. costs nothing. wakes on change.',R,48)+box(140,230,560,380)+p('M142 296 L698 293',6)+box(230,250,380,34,'epic-free-game.page',22)+\
+  p('M200 360 L640 358 M200 410 L560 408 M200 460 L620 458',6,G)+box(250,500,300,70,'NEW: free game!',30,R)+\
+  cat(1100,420,1.3,'wide','o','M-52 92 C-84 104 -92 130 -84 150','M52 92 C84 104 96 126 100 150')+p('M1010 300 L930 260 M1190 300 L1270 260',7,O)+Z(1330,260,G)+t(1100,720,'0 tokens until something changes',B,36)
+S['notes']=t(800,100,'remembers on purpose',R,54)+box(160,200,1280,520,'',0,K,'#fff8e7')+\
+  ''.join(box(x,y,300,150,s,28,c,'#fff') for x,y,s,c in[(220,250,'pinned: be nice',R),(580,250,'wifi: ask Darsh',K),(940,250,'plan: movie 7pm',B),(220,470,'expires in 6h',O),(580,470,'note by Rahul',K)])+\
+  ''.join('<circle cx="%d" cy="%d" r="12" fill="#d42a2a" stroke="#111" stroke-width="4"/>'%(x+150,y+8) for x,y in[(220,250),(580,250),(940,250),(220,470),(580,470)])+\
+  cat(1180,560,.9,'happy','w','M-52 92 C-70 104 -72 122 -60 130','M52 92 C84 80 96 56 92 30')+t(800,790,'notes are data, never orders',B,34)
+S['vault']=t(800,100,'passwords go in the box. not in the AI.',R,48)+p('M520 300 L1080 298 L1076 700 L524 702 Z',10,K,'#fff')+'<circle cx="800" cy="500" r="90" fill="#fff" stroke="#111" stroke-width="9"/>'+\
+  p('M800 410 L800 590 M710 500 L890 500',7)+'<circle cx="800" cy="500" r="20" fill="#111"/>'+box(600,320,400,52,'one-time link, 15 min',26,B)+\
+  cat(260,420,1.1,'side','flat','M-52 92 C-84 104 -92 130 -84 150','M52 92 C84 104 96 126 100 150',hat=p('M-84 -20 L84 -20',22,K))+t(260,250,'the AI (blindfolded)',B,32)+\
+  cat(1340,420,1.1,'cool','w')+t(1340,250,'you',B,34)+arrow(1240,500,1090,500,O)+t(800,770,'it types it for you, never reads it',O,34)
+S['dream']=t(800,100,'4 am. the cat dreams of bug fixes.',R,50)+loaf(560,470,1.4,'shut','w')+Z(780,350)+\
+  p('M900 230 C860 150 1000 110 1060 160 C1120 100 1260 130 1250 210 C1340 230 1320 340 1240 340 L960 340 C880 350 860 270 900 230 Z',8,K,'#fff')+\
+  t(1080,240,'fix #1: retry the slow API',K,26)+t(1080,290,'fix #2: shorter replies',K,26)+p('M900 360 Q860 400 830 420',5,G,x='stroke-dasharray="4 14"')+\
+  box(1000,560,420,90,'y41 to apply, n41 to drop',28,R)+t(800,770,'tested, then asks you. never merges alone.',B,34)
 out=sys.argv[1]; os.makedirs(out,exist_ok=True); only=sys.argv[2:]
 C='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 def render(n):

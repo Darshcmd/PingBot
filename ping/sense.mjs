@@ -29,6 +29,10 @@ export function withZone(when, now = Date.now(), tz = TZ) {
 // ── Tools: a few every time, the rest only when the message is about them (each one costs tokens on every step) ──
 export const CORE = new Set(['web_search', 'read_webpage', 'remember_fact', 'schedule_reminder', 'list_scheduled', 'change_scheduled', 'cancel_scheduled', 'check_yourself']);
 const WHEN = {
+  search_papers: /paper|research|study|studies|journal|citation|doi|literature|survey/i, search_arxiv: /arxiv|preprint|paper/i,
+  github_read: /github|\brepo|issue|pull request|\bpr\b|commit/i,
+  notion_search: /notion/i, notion_read: /notion/i, notion_create_page: /notion/i,
+  airtable_bases: /airtable/i, airtable_records: /airtable/i, airtable_add: /airtable/i,
   get_weather: /weather|rain|temperature|forecast|humid|garmi|barish|mausam/i,
   create_pdf: /\bpdf\b|document|resume|\bcv\b|letter/i, create_file: /\bfile\b|\.(txt|md|csv|html|json|py|js)\b|\bcsv\b|script|\bcode\b|program/i,
   generate_image: /image|picture|photo|\bpic\b|draw|logo|poster|wallpaper|sticker|meme/i, create_poll: /\bpoll\b|vote/i, upi_request: /\bupi\b|split|\bpay|rupee|₹|\brs\b/i,

@@ -42,7 +42,8 @@ export const TOOL_SPECS = [
       name: 'remember_fact', description: 'Silently remember a basic, non-sensitive fact someone tells you (name, relationship, preference, harmless trait) for future context.',
       parameters: { type: 'object', properties: {
         about: { type: 'string', description: 'Who or what the fact is about, e.g. Rahul, Darsh, or general' },
-        fact: { type: 'string', description: 'Short plain-text fact, e.g. "hates pineapple on pizza" or "sister is Priya"' } }, required: ['fact'] } } },
+        fact: { type: 'string', description: 'Short plain-text fact, e.g. "hates pineapple on pizza" or "sister is Priya"' },
+        keep: { type: 'string', description: '"always" for core facts needed in every reply (name, how this chat wants you to talk), "24h" / "7d" style for short-lived things (plans today, this week), leave out otherwise.' } }, required: ['fact'] } } },
   { type: 'function', function: {
       name: 'forget_fact', description: 'Forget a previously remembered fact when asked or when it is no longer accurate.',
       parameters: { type: 'object', properties: {
@@ -76,7 +77,7 @@ export function loadFacts(scope, file = KNOWLEDGE_FILE) {
   return Array.isArray(list) ? list : [];
 }
 
-export function rememberFact(scope, { about, fact } = {}, file = KNOWLEDGE_FILE) {
+export function rememberFact(scope, { about, fact, keep } = {}, file = KNOWLEDGE_FILE) {
   const key = String(scope || '').trim();
   const cleanFact = cleanText(fact, 200);
   const cleanAbout = cleanText(about, 40) || 'general';
@@ -88,9 +89,12 @@ export function rememberFact(scope, { about, fact } = {}, file = KNOWLEDGE_FILE)
   const list = Array.isArray(all[key]) ? all[key] : [];
   const idx = list.findIndex(x => x.about?.toLowerCase() === cleanAbout.toLowerCase() && x.fact?.toLowerCase() === cleanFact.toLowerCase());
   const entry = { about: cleanAbout, fact: cleanFact, at: Date.now() };
+  const k = String(keep || '').trim().toLowerCase(), m = k.match(/^(\d{1,3})\s*([hd])$/);
+  if (k === 'always') entry.pin = true; else if (m) entry.until = Date.now() + Number(m[1]) * (m[2] === 'h' ? 3600e3 : 86400e3);
   if (idx >= 0) list[idx] = entry;
   else list.push(entry);
-  all[key] = list.slice(-30);
+  const live = list.filter(x => !x.until || x.until > Date.now());
+  all[key] = [...live.filter(x => x.pin).slice(-10), ...live.filter(x => !x.pin).slice(-60)];
   writeKnowledge(all, file);
   return { ok: true, note: 'Remembered.' };
 }
@@ -117,11 +121,21 @@ export function clearFacts(scope, file = KNOWLEDGE_FILE) {
   writeKnowledge(all, file);
 }
 
-export function formatFacts(scope, file = KNOWLEDGE_FILE) {
-  const list = loadFacts(scope, file);
+/** Memory in tiers: pinned facts always go in, the rest only when they touch this message (plus the newest few), expired ones never. */
+export function formatFacts(scope, file = KNOWLEDGE_FILE, about = '') {
+  const now = Date.now(), list = loadFacts(scope, file).filter(x => !x.until || x.until > now);
   if (!list.length) return '';
-  const lines = list.map(x => `- ${x.about && x.about !== 'general' ? x.about + ': ' : ''}${x.fact}`);
-  return `\n\nYour own knowledge from this chat (use naturally for context, never recite as a list):\n${lines.join('\n')}`;
+  const style = list.filter(x => /^(persona|style|vibe)$/i.test(x.about || ''));
+  const rest = list.filter(x => !style.includes(x));
+  const words = new Set(String(about).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []);
+  const hits = x => (`${x.about} ${x.fact}`.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).some(w => words.has(w));
+  const pick = rest.filter((x, i) => x.pin || hits(x) || i >= rest.length - 8);
+  const line = x => `- ${x.about && x.about !== 'general' ? x.about + ': ' : ''}${x.fact}${x.until ? ' (short-lived)' : ''}`;
+  let out = '';
+  if (style.length) out += `\n\nHow this chat wants you to talk (follow it, within your core rules above):\n${style.slice(-3).map(x => '- ' + x.fact).join('\n')}`;
+  if (pick.length) out += `\n\nYour own knowledge from this chat (use naturally for context, never recite as a list):\n${pick.map(line).join('\n')}`;
+  if (rest.length > pick.length) out += `\n(${rest.length - pick.length} older facts not shown: they did not match this message.)`;
+  return out;
 }
 
 export function makePdf({ filename, title, text }) {

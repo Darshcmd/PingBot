@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
 // Full unlock (owner's choice, 26 Dec 2026): the safety files guard.mjs and selfedit.mjs are editable too.
-export const EDITABLE = ['ping.mjs', 'rules.mjs', 'tools.mjs', 'owner.mjs', 'web.mjs', 'extras.mjs', 'sense.mjs', 'personality.md', 'test.mjs', 'guard.mjs', 'selfedit.mjs', 'selfedit.test.mjs'];
+export const EDITABLE = ['ping.mjs', 'rules.mjs', 'tools.mjs', 'owner.mjs', 'web.mjs', 'extras.mjs', 'sense.mjs', 'personality.md', 'test.mjs', 'guard.mjs', 'selfedit.mjs', 'selfedit.test.mjs', 'v2.mjs', 'v2rt.mjs', 'v2.test.mjs'];
 
 const STORE = '.selfedit';
 const KEEP = 10;
@@ -45,7 +45,7 @@ function runChecks(dir, node) {
       execFileSync(node, ['--check', f], { cwd: dir, stdio: 'pipe', env: childEnv() });
     }
   }
-  execFileSync(node, ['--test', 'test.mjs'], { cwd: dir, stdio: 'pipe', timeout: TIMEOUT_MS, env: childEnv() });
+  execFileSync(node, ['--test', 'test.mjs', ...(fs.existsSync(path.join(dir, 'v2.test.mjs')) ? ['v2.test.mjs'] : [])], { cwd: dir, stdio: 'pipe', timeout: TIMEOUT_MS, env: childEnv() });
 }
 
 function failureDetail(e) {
