@@ -348,6 +348,11 @@ Ping itself stay on, so you can send `/ping pause` again to bring everything bac
 
 ## Ping v2
 
+<p align="center">
+  <a href="brag-output/v2-trailer.mp4"><img src="brag-output/v2-trailer.jpg" alt="PingBot v2 trailer: 30 seconds of cats" width="80%"></a><br>
+  <sub>30 second v2 trailer (click to watch)</sub>
+</p>
+
 v2 adds 23 things, one at a time, each with tests (73 in total now). The rules stay the same: only `/ping`
 messages are read, owners decide, people are keyed by number (never by display name), and anything
 that reads more of a chat is **off until the owner turns it on for that one chat, and the chat is told**.
