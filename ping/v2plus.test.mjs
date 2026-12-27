@@ -53,3 +53,27 @@ test('chat log recent window', async () => {
   await l.add('g', 1000, 'A', 'old'); await l.add('g', 5000, 'B', 'new'); await l.add('h', 5000, 'C', 'other');
   assert.deepEqual((await l.recent('g', 2000)).map(r => r.text), ['new']);
 });
+
+test('guard trusts the new tools', async () => {
+  const { unprovenClaim } = await import('./guard.mjs');
+  assert.equal(unprovenClaim('Done, reminder set for 7pm', new Set(['remind'])), '');
+  assert.equal(unprovenClaim("I've saved it", new Set(['note'])), '');
+  assert.notEqual(unprovenClaim('Reminder set!', new Set()), '');
+});
+test('repeat gap check', async () => {
+  const v = await import('./v2.mjs');
+  assert.ok(v.cronMinGap('* * * * *', Date.UTC(2026, 0, 1)) < 60);
+  assert.ok(v.cronMinGap('0 8 * * *', Date.UTC(2026, 0, 1)) >= 60);
+});
+test('leak guard survives a restart', async () => {
+  const v = await import('./v2.mjs'), f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lk-')), 'leak.json');
+  const a = new v.LeakGuard(f); a.addPrivate('my salary at the new company is ninety thousand rupees a month before tax');
+  clearTimeout(a.timer); a.timer = null; fs.writeFileSync(f, JSON.stringify([...a.priv]));
+  const raw = fs.readFileSync(f, 'utf8'); assert.ok(!raw.includes('salary'));
+  assert.ok(new v.LeakGuard(f).check('fyi my salary at the new company is ninety thousand rupees a month before tax'));
+});
+test('random members uses names, not ids', async () => {
+  const P = p.installPlus({ state: () => ({}), save() {}, groupMembers: async () => ['919000000001@s.whatsapp.net', '919000000002@s.whatsapp.net'], peopleOf: () => [{ number: '919000000001', name: 'Rahul' }] });
+  const r = await P.tool('random', { kind: 'order', options: ['members'] }, { chatId: 'x@g.us' }, false);
+  assert.match(r.note, /Rahul/); assert.match(r.note, /~0002/); assert.doesNotMatch(r.note, /ined/);
+});

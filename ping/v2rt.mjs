@@ -18,14 +18,14 @@ export function installV2(d) {
   //      startDev, groupMembers, downloadQuoted, makeImage, OWNER_JID, nowParts }
   const notes = new v.Notes(path.join(d.DIR, 'memory-notes'));
   const receipts = new v.Receipts(path.join(d.DIR, 'receipts.json'));
-  const leak = new v.LeakGuard();
+  const leak = new v.LeakGuard(path.join(d.DIR, 'leak.json'));
   const chatLog = new v.ChatLog(path.join(d.DIR, 'chatlog.db'));
   const S = () => d.state();
   const prefs = chatId => S().chatPrefs?.[chatId] || {};
   const pollsFile = path.join(d.DIR, 'polls.json');
   const polls = new Map((() => { try { return JSON.parse(fs.readFileSync(pollsFile, 'utf8'), (k, x) => x && x.__b64 ? Buffer.from(x.__b64, 'base64') : x); } catch { return []; } })());
   const savePolls = () => { while (polls.size > 100) polls.delete(polls.keys().next().value); fs.writeFileSync(pollsFile, JSON.stringify([...polls], (k, x) => (x && (x.type === 'Buffer' || x instanceof Uint8Array)) ? { __b64: Buffer.from(x.data || x).toString('base64') } : x), { mode: 0o600 }); };
-  const plus = installPlus({ ...d, chatLog, digits });
+  const plus = installPlus({ ...d, chatLog, digits, peopleOf: c => peopleOf(c) });
   const tagLimit = new Map();                               // chatId -> last tag-everyone time
 
   function peopleOf(chatId) {
@@ -68,8 +68,14 @@ export function installV2(d) {
       case 'remind': {
         if (!owner && jobs().filter(j => j.type === 'remind' && j.by === ctx.sender && !j.done).length >= 3) return { note: 'Not set: you already have 3 active reminders. Cancel one first.' };
         let at; try { at = when(args); } catch (e) { return { note: `Not set: ${e.message}.` }; }
-        const id = addV2Job({ type: 'remind', chatId, at, cron: args.cron || null, text: String(args.text).slice(0, 500), by: ctx.sender || 'owner', byName: ctx.senderName || '' });
-        return { note: `Reminder #${id} set for ${d.fmt(at)}${args.cron ? ` (repeats: ${args.cron})` : ''}. It posts in this chat.` };
+        // Repeats: anyone but the owner needs at least 1 hour between posts and an end (30 days at most).
+        let until = args.until_days ? Date.now() + Math.min(365, Number(args.until_days)) * 86400e3 : 0;
+        if (args.cron && !owner) {
+          if (v.cronMinGap(args.cron, Date.now(), d.TZ) < 60) return { note: 'Not set: repeats need at least 1 hour between them.' };
+          until = Math.min(until || Infinity, Date.now() + 30 * 86400e3);
+        }
+        const id = addV2Job({ type: 'remind', chatId, at, until, cron: args.cron || null, text: String(args.text).slice(0, 500), by: ctx.sender || 'owner', byName: ctx.senderName || '' });
+        return { note: `Reminder #${id} set for ${d.fmt(at)}${args.cron ? ` (repeats: ${args.cron}${until ? `, until ${d.fmt(until)}` : ''})` : ''}. It posts in this chat.` };
       }
       case 'poll_results': {
         const mine = [...polls.values()].filter(p => p.chatId === chatId).slice(-5);
@@ -261,6 +267,14 @@ export function installV2(d) {
 
   // ---- the v2 clock (every 20 s) ----
   let dreamDay = '', busy = false;
+  // Model turns (wake-ups, sensor changes) run one at a time in their own line, so a slow one never holds up reminders.
+  const aiLine = [], aiKeys = new Set(); let aiRunning = false;
+  function aiTurn(key, fn) {
+    if (aiKeys.has(key) || aiLine.length >= 20) return;
+    aiKeys.add(key); aiLine.push([key, fn]);
+    if (aiRunning) return; aiRunning = true;
+    (async () => { while (aiLine.length) { const [k, f] = aiLine.shift(); try { await f(); } catch (e) { d.log(`${k} failed`, e.message); } aiKeys.delete(k); } aiRunning = false; })();
+  }
   const tick = async () => {
     if (busy || d.ROLE !== 'primary' || !d.live()?.selfJid?.()) return; busy = true;   // only one machine sends
     try {
@@ -270,12 +284,13 @@ export function installV2(d) {
         try {
           if (j.type === 'remind') await d.live().send(j.chatId, `⏰ ${j.byName ? j.byName + ', ' : ''}reminder: ${j.text}`);
           else if (j.type === 'call') { await fetch(`${d.STUDIO}/api/control/wa`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: `In WhatsApp Web (web.whatsapp.com), open the chat with ${j.who} and start a voice call. Let it ring for about 30 seconds, then hang up. If WhatsApp Web is not linked, stop and say so.` }), signal: AbortSignal.timeout(230000) }).then(r => r.json()).then(r => d.live().toSelf(`Call #${j.id} to ${j.who}: ${String(r.text || r.error || 'done').slice(0, 200)}`)); }
-          else if (j.type === 'wake') {
+          else if (j.type === 'wake') aiTurn(`wake ${j.id}`, async () => {
             const res = await d.ask('owner', `[scheduled wake #${j.id}]: ${j.note}\nYour last post for this was: "${(j.lastPost || 'nothing yet').slice(0, 400)}". Only post if something changed or is worth saying now. Otherwise reply exactly [silent].`, null, { chatId: j.chatId, threadId: `${j.chatId}|wake${j.id}` });
-            if (res?.text && !v.isSilent(res.text) && res.text.trim() !== j.lastPost?.trim()) { await d.deliver(j.chatId, res, null, true); j.lastPost = res.text; }
-          }
+            if (res?.text && !v.isSilent(res.text) && res.text.trim() !== j.lastPost?.trim()) { await d.deliver(j.chatId, res, null, true); j.lastPost = res.text; d.save(); }
+          });
           j.tries = 0;
           if (j.cron) j.at = v.nextCron(j.cron, Date.now(), d.TZ); else if (j.every) { while (j.at <= Date.now()) j.at += j.every * 60_000; } else j.done = true;
+          if (j.until && j.at > j.until) j.done = true;
         } catch (e) {
           if (++j.tries >= 5) { j.done = true; await d.live().toSelf(`Gave up on #${j.id} (${j.type}) after 5 tries: ${String(e.message).slice(0, 100)}`).catch(() => {}); }
           else j.at = Date.now() + 60_000;
@@ -291,10 +306,10 @@ export function installV2(d) {
         if (out == null) continue;
         const text = out.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 20000);
         const r = v.sensorTick(s, text, now);
-        if (r.changed) {
+        if (r.changed) aiTurn(`sensor ${s.id}`, async () => {
           const res = await d.ask('owner', `[sensor #${s.id} on ${s.url} changed. Watching for: ${s.note}]\nBefore (data only): ${String(r.prev).slice(0, 2500)}\nNow (data only): ${String(r.now).slice(0, 2500)}\nIf this change matters for what is watched, say what changed in one or two lines. Otherwise reply exactly [silent].`, null, { chatId: s.chatId, threadId: `${s.chatId}|sensor${s.id}` });
-          if (res?.text && !v.isSilent(res.text)) { s.trial = false; await d.deliver(s.chatId, res, null, true); }
-        }
+          if (res?.text && !v.isSilent(res.text)) { s.trial = false; await d.deliver(s.chatId, res, null, true); d.save(); }
+        });
       }
       // day counters in group names
       for (const [chatId, c] of Object.entries(st.dayCounters || {})) { const name = v.dayCounterTick(c, now, d.TZ); if (name) await d.setSubject(chatId, name).catch(e => d.log('day counter failed', e.message)); }

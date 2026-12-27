@@ -676,6 +676,12 @@ async function start() {
   const sendRaw = async (jid, text, quoted, extraMentions = []) => {
     const clean = scrub(text);
     if (clean.hit) log('redacted a secret from an outgoing message');
+    // Last line of defence for every group send (replies, wake-ups, sensors, ambient, jobs): private text never reaches a group.
+    if (jid.endsWith('@g.us') && rt?.leak.check(clean.text)) {
+      log('held back a group message that repeated private text');
+      Promise.resolve().then(() => toSelf('Held back a group message because it repeated something from a private chat.')).catch(() => {});
+      clean.text = "can't get into that one here";
+    }
     const tagged = jid.endsWith('@g.us') ? buildMentions(clean.text, rt.peopleOf(jid), selfJid()) : { text: clean.text, mentions: [] };
     const mentions = [...new Set([...tagged.mentions, ...extraMentions])];
     const body = extraMentions.length ? tagged.text + '\n' + extraMentions.map(j => '@' + digits(j)).join(' ') : tagged.text;
@@ -901,7 +907,7 @@ async function start() {
         rt.onAny({ chatId, text: text0, who: fromMe ? 'Darsh' : msg.pushName, whoNumber: m.senderNumber, ts: Date.now(), fromMe, decided: d.kind !== 'ignore' }).catch(() => {});   // only acts in chats that opted in
         if (d.kind === 'ignore') continue;
         if (d.kind === 'answer' && !d.owner && rt.roleBlocks(m.senderNumber, chatId)) { log('role does not allow this here'); continue; }
-        if (d.kind === 'answer' && !isGroup && typeof d.question === 'string') rt.leak.addPrivate(d.question);   // hashes only, RAM only
+        if (d.kind === 'answer' && !isGroup && typeof d.question === 'string') rt.leak.addPrivate(d.question);   // hashes only (leak.json)
         if (d.kind === 'orchestra' && ROLE !== 'primary') continue;   // Orchestra lives on the laptop
         log('action', d.kind);
 

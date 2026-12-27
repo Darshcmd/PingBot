@@ -236,7 +236,7 @@ export function installPlus(d) {
       }
       case 'random': {
         let opts = a.options || [];
-        if (isGroup && opts.some(o => /^members$/i.test(o))) opts = (await d.groupMembers(chatId).catch(() => [])).map(m => m.name || '~' + String(m.number).slice(-4));
+        if (isGroup && opts.some(o => /^members$/i.test(o))) { const names = new Map((d.peopleOf?.(chatId) || []).map(x => [x.number, x.name])); opts = (await d.groupMembers(chatId).catch(() => [])).map(j => { const n = String(j).split('@')[0].replace(/\D/g, ''); return names.get(n) || '~' + n.slice(-4); }); }
         try { return { note: randomFun({ ...a, options: opts }) }; } catch (e) { return { note: e.message }; }
       }
       case 'trivia': {

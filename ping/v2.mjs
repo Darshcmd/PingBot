@@ -87,6 +87,12 @@ export function nextCron(expr, from = Date.now(), tz = 'Asia/Kolkata') {
 }
 
 // ---------- 5. wake-ups: repeat check ----------
+/** Shortest gap in minutes between the next `n` runs of a cron, to stop spammy repeats. */
+export function cronMinGap(expr, from = Date.now(), tz = 'UTC', n = 12) {
+  let t = from, prev = null, gap = Infinity;
+  for (let i = 0; i < n; i++) { t = nextCron(expr, t, tz); if (prev != null) gap = Math.min(gap, (t - prev) / 60000); prev = t; }
+  return gap;
+}
 export const isSilent = t => /^\s*\[?silent\]?\s*$/i.test(String(t || ''));
 
 // ---------- 6. sensors ----------
@@ -199,8 +205,17 @@ export function shingles(text, n = 5) {
   return out;
 }
 export class LeakGuard {
-  constructor() { this.priv = new Map(); }               // hash -> expiry (RAM only, hashes only)
-  addPrivate(text, now = Date.now()) { for (const h of shingles(text)) this.priv.set(h, now + 7 * 24 * 3600e3); if (this.priv.size > 50000) this.priv.delete(this.priv.keys().next().value); }
+  // hash -> expiry. Only one-way hashes of 5-word runs are kept, never the text; saved so a restart forgets nothing.
+  constructor(file = null) {
+    this.file = file; this.priv = new Map(); this.timer = null;
+    if (file) try { const now = Date.now(); for (const [h, e] of JSON.parse(fs.readFileSync(file, 'utf8'))) if (e > now) this.priv.set(h, e); } catch {}
+  }
+  persist() {
+    if (!this.file || this.timer) return;
+    this.timer = setTimeout(() => { this.timer = null; try { fs.writeFileSync(this.file, JSON.stringify([...this.priv]), { mode: 0o600 }); } catch {} }, 5000);
+    this.timer.unref?.();
+  }
+  addPrivate(text, now = Date.now()) { for (const h of shingles(text)) { this.priv.delete(h); this.priv.set(h, now + 7 * 24 * 3600e3); } while (this.priv.size > 50000) this.priv.delete(this.priv.keys().next().value); this.persist(); }
   check(text, now = Date.now()) {
     let hits = 0; for (const h of shingles(text)) { const e = this.priv.get(h); if (e && e > now) hits++; }
     return hits >= 2;
@@ -271,7 +286,7 @@ const S = { type: 'string' }, N = { type: 'number' }, B = { type: 'boolean' };
 export const V2_TOOL_SPECS = [
   fn('edit_message', 'Edit one of your own messages in this chat (last 15 minutes), e.g. to fix a mistake. Write the full new text.', { target: { type: 'string', description: '"last" or the #id shown' }, text: S }, ['text']),
   fn('make_sticker', 'Send a WhatsApp sticker: from a picture prompt, or from the image the user quoted.', { prompt: { type: 'string', description: 'what the sticker shows (leave empty to use the quoted image)' } }),
-  fn('remind', 'Set a reminder that posts in THIS chat (works for anyone). Use when for one time, cron for repeats.', { when: { type: 'string', description: 'local time like "7:40pm", "tomorrow 9am", "in 20 min"' }, cron: { type: 'string', description: '5-part cron in local time, e.g. "0 8 * * 1-5"' }, text: S }, ['text']),
+  fn('remind', 'Set a reminder that posts in THIS chat (works for anyone). Use when for one time, cron for repeats.', { when: { type: 'string', description: 'local time like "7:40pm", "tomorrow 9am", "in 20 min"' }, until_days: { type: 'number', description: 'for repeats: stop after this many days' }, cron: { type: 'string', description: '5-part cron in local time, e.g. "0 8 * * 1-5"' }, text: S }, ['text']),
   fn('poll_results', 'See the current votes on the polls you sent in this chat.'),
   fn('note', 'Save, read, search or delete a note for this chat. "always" pins it into every reply (owner only), "index" lists it, "archive" keeps it cold.', { op: { type: 'string', enum: ['save', 'read', 'search', 'delete'] }, name: S, content: S, description: S, mount: { type: 'string', enum: ['always', 'index', 'archive'] }, ttl: { type: 'string', enum: ['6h', '24h', '7d', '30d'] } }, ['op']),
   fn('tag_everyone', 'Tag every member of this group in one message. Only when someone asks you to tag or call everyone.', { text: S }, ['text']),

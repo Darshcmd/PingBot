@@ -39,10 +39,10 @@ export function fileHasSecret(text) {
 
 // Claims a reply may only make when the matching tool really worked this turn. Free models like to say "done" without doing it.
 const CLAIMS = [
-  [/\b(reminder (is )?set|i'?ll remind|will remind you|reminding you at|scheduled (it|that|the message|for)|i'?ve scheduled|set a reminder)\b/i, /^schedule_(reminder|message)$/],
-  [/\b(cancel+ed (it|that|the)|removed the reminder|deleted the reminder)\b/i, /^cancel_scheduled$/],
-  [/\b(i'?ve (saved|noted|remembered)|i'?ll remember|saved (it|that) to memory|noted that down)\b/i, /^remember_fact$/],
-  [/\b(i'?ve forgotten|forgot (it|that) as asked|removed (it|that) from memory)\b/i, /^forget_fact$/],
+  [/\b(reminder (is )?set|i'?ll remind|will remind you|reminding you at|scheduled (it|that|the message|for)|i'?ve scheduled|set a reminder)\b/i, /^(schedule_(reminder|message)|remind|wake_me|birthday)$/],
+  [/\b(cancel+ed (it|that|the)|removed the reminder|deleted the reminder)\b/i, /^(cancel_scheduled|job_control|remind|note)$/],
+  [/\b(i'?ve (saved|noted|remembered)|i'?ll remember|saved (it|that) to memory|noted that down)\b/i, /^(remember_fact|note|list|birthday|habit)$/],
+  [/\b(i'?ve forgotten|forgot (it|that) as asked|removed (it|that) from memory)\b/i, /^(forget_fact|note)$/],
 ];
 /** Returns what the reply claims without proof, or ''. `worked` is the set of tool names that succeeded this turn. */
 export function unprovenClaim(text, worked) {
